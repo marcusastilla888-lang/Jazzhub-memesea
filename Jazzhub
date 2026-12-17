@@ -1,6 +1,6 @@
 --!strict
 ---------------------------------------------------------------------
--- JAZZHUB // MEME SEA EXPANDED MODULE HUB + LEVEL AUTO PROGRESSION
+-- JAZZHUB // MEME SEA (SMOOTH / NO EVERY-2-SEC LAG)
 ---------------------------------------------------------------------
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -22,11 +22,11 @@ local playerGui = player:WaitForChild("PlayerGui")
 ---------------------------------------------------------------------
 local Config = {
 	HubName = "JAZZHUB",
-	Version = "v2.6 // MEME SEA",
+	Version = "v2.7 // MEME SEA",
 
 	-- Main Farming Modes
 	AutoFarm = false,
-	AutoLevelProgression = true, -- Automatically checks level & advances to next island/NPC/quest
+	AutoLevelProgression = true,
 	AutoQuest = false,
 	AutoBoss = false,
 	AutoRaid = false,
@@ -43,7 +43,7 @@ local Config = {
 
 	-- Raid Cycle (10s Circle Wait -> Auto Kill Surrounding -> Win/Loss Reset -> Loop)
 	RaidWaitSeconds = 10,
-	RaidKillRadius = 60,
+	RaidKillRadius = 45,
 	RaidWinLossKeywords = {
 		"you won",
 		"victory",
@@ -62,7 +62,7 @@ local Config = {
 	-- Auto Put Stats
 	AutoStats = false,
 	StatAmount = 1,
-	StatDelay = 0.35,
+	StatDelay = 0.5,
 	StatMelee = true,
 	StatDefense = false,
 	StatSword = false,
@@ -82,15 +82,16 @@ local Config = {
 	MobESPEnabled = false,
 	PlayerESPEnabled = false,
 
-	-- Combat & Movement Tuning
-	AttackDelay = 0.12,
+	-- Combat & Movement Tuning ( tuned to prevent frame spikes )
+	AttackDelay = 0.16,
 	SkillCooldown = 1.0,
 	HoverOffset = Vector3.new(0, 12, 0),
-	BringDistance = 40,
+	BringDistance = 30,
 	MoveSpeed = 140,
 	SnapDistance = 28,
 	MaxTweenTime = 0.85,
-	ScanCacheTime = 0.5,
+	ScanCacheTime = 2.0,
+	GuiScanInterval = 2.0,
 
 	-- Raid & Quest Remote Names
 	RaidEntranceName = "Raid",
@@ -139,7 +140,6 @@ local Config = {
 		"NEWYEAR",
 	},
 
-	-- Level Progression Stages (Edit MinLevel, Island, NPC/Quest, Mob & IslandPos to match your game)
 	LevelProgression = {
 		{ MinLevel = 1, Island = "Starter Island", NPC = "Starter NPC", QuestId = "Quest1", Mob = "", IslandPos = Vector3.new(0, 20, 0) },
 		{ MinLevel = 25, Island = "Second Island", NPC = "Second Quest NPC", QuestId = "Quest2", Mob = "", IslandPos = Vector3.new(180, 20, 0) },
@@ -147,7 +147,6 @@ local Config = {
 		{ MinLevel = 100, Island = "Meme Sea Zone", NPC = "Meme Sea NPC", QuestId = "MemeQuest", Mob = "", IslandPos = Vector3.new(540, 25, 0) },
 	},
 
-	-- Expandable Quest & Island Tables (Customize per island/zone)
 	Quests = {
 		{ Name = "Starter Quest", QuestId = "Quest1", Mob = "Floppa", Pos = Vector3.new(0, 20, 0) },
 		{ Name = "Meme Zone Quest", QuestId = "Quest2", Mob = "Doge", Pos = Vector3.new(150, 20, 0) },
@@ -173,6 +172,8 @@ local State = {
 	LastQuestTime = 0,
 	CachedDescendants = {} :: { Instance },
 	LastScanTime = 0,
+	CachedGuiLabels = {} :: { TextLabel },
+	LastGuiScanTime = 0,
 	RaidCycleActive = false,
 	RaidAutoKillSurrounding = false,
 	RaidEndedCooldownUntil = 0,
@@ -180,6 +181,7 @@ local State = {
 	FlyBG = nil :: BodyGyro?,
 	CurrentStageIndex = 0,
 	CurrentLevel = 1,
+	LastStatusText = "",
 }
 
 local function setFeature(key: string, val: boolean)
@@ -209,8 +211,62 @@ local function updateStatus(msg: string)
 		if Config.FlyEnabled then table.insert(active, "Fly") end
 		if Config.NoClipEnabled then table.insert(active, "NoClip") end
 		local tag = #active > 0 and table.concat(active, "+") or "Idle"
-		State.StatusLabel.Text = string.format("%s | [%s] | Hover: %g", msg, tag, Config.HoverOffset.Y)
+		local formatted = string.format("%s | [%s] | Hover: %g", msg, tag, Config.HoverOffset.Y)
+		if formatted ~= State.LastStatusText then
+			State.LastStatusText = formatted
+			State.StatusLabel.Text = formatted
+		end
 	end
+end
+
+---------------------------------------------------------------------
+-- CACHED GUI & WORKSPACE SCANNERS (NO EVERY-2-SEC FREEZE)
+---------------------------------------------------------------------
+local function getCachedGuiLabels(): { TextLabel }
+	local now = os.clock()
+	if #State.CachedGuiLabels == 0 or (now - State.LastGuiScanTime) >= Config.GuiScanInterval then
+		State.LastGuiScanTime = now
+		local labels: { TextLabel } = {}
+		for _, obj in ipairs(playerGui:GetDescendants()) do
+			if obj:IsA("TextLabel") and obj.Name ~= "StatusLabel" then
+				table.insert(labels, obj)
+			end
+		end
+		State.CachedGuiLabels = labels
+	end
+	return State.CachedGuiLabels
+end
+
+local function getCachedDescendants(): { Instance }
+	local now = os.clock()
+	if #State.CachedDescendants == 0 or (now - State.LastScanTime) >= Config.ScanCacheTime then
+		State.LastScanTime = now
+		State.CachedDescendants = workspace:GetDescendants()
+	end
+	return State.CachedDescendants
+end
+
+local function getEnemySearchPool(): { Instance }
+	local pool: { Instance } = {}
+	local folderNames = {
+		Config.RaidEnemiesFolderName,
+		Config.MemeSeaEnemiesFolderName,
+		Config.EnemiesFolderName,
+	}
+	local foundAnyFolder = false
+	for _, folderName in ipairs(folderNames) do
+		local folder = workspace:FindFirstChild(folderName)
+		if folder then
+			foundAnyFolder = true
+			for _, child in ipairs(folder:GetChildren()) do
+				table.insert(pool, child)
+			end
+		end
+	end
+	if foundAnyFolder then
+		return pool
+	end
+	return getCachedDescendants()
 end
 
 ---------------------------------------------------------------------
@@ -246,18 +302,6 @@ local function getPlayerLevel(): number
 	local attrLevel = player:GetAttribute("Level") or player:GetAttribute("Lvl")
 	if type(attrLevel) == "number" then
 		return math.max(1, math.floor(attrLevel))
-	end
-
-	for _, obj in ipairs(playerGui:GetDescendants()) do
-		if obj:IsA("TextLabel") and obj.Visible and obj.Text ~= "" and #obj.Text <= 24 then
-			local lower = string.lower(obj.Name .. " " .. obj.Text)
-			if string.find(lower, "lv", 1, true) or string.find(lower, "level", 1, true) then
-				local num = parseNumberFromString(obj.Text)
-				if num and num >= 1 and num <= 999999 then
-					return math.floor(num)
-				end
-			end
-		end
 	end
 
 	return math.max(1, State.CurrentLevel)
@@ -438,6 +482,7 @@ end
 local function runAutoStoreOnce(): number
 	local count = 0
 	local remote = findRemote(Config.StoreRemoteName)
+	if not remote then return 0 end
 	local backpack = player:FindFirstChildOfClass("Backpack")
 	local char = player.Character
 	local bags: { Instance } = {}
@@ -522,15 +567,6 @@ end
 ---------------------------------------------------------------------
 -- COMBAT, TARGETING & RAID MODULE
 ---------------------------------------------------------------------
-local function getCachedDescendants(): { Instance }
-	local now = os.clock()
-	if #State.CachedDescendants == 0 or (now - State.LastScanTime) >= Config.ScanCacheTime then
-		State.LastScanTime = now
-		State.CachedDescendants = workspace:GetDescendants()
-	end
-	return State.CachedDescendants
-end
-
 local function hasIgnoredNameOrParent(model: Model): boolean
 	local cur: Instance? = model
 	while cur and cur ~= workspace do
@@ -667,9 +703,9 @@ local function triggerCombatActions()
 end
 
 local function isCurrentlyInRaid(): boolean
-	for _, obj in ipairs(playerGui:GetDescendants()) do
-		if obj:IsA("TextLabel") and obj.Visible then
-			local t = string.lower(obj.Text)
+	for _, lbl in ipairs(getCachedGuiLabels()) do
+		if lbl.Parent and lbl.Visible and lbl.Text ~= "" then
+			local t = string.lower(lbl.Text)
 			if string.find(t, "wave", 1, true) or string.find(t, "time left", 1, true) then
 				return true
 			end
@@ -679,9 +715,9 @@ local function isCurrentlyInRaid(): boolean
 end
 
 local function hasRaidWinOrLossNotification(): boolean
-	for _, obj in ipairs(playerGui:GetDescendants()) do
-		if obj:IsA("TextLabel") and obj.Visible and obj.Text ~= "" then
-			local lower = string.lower(obj.Text)
+	for _, lbl in ipairs(getCachedGuiLabels()) do
+		if lbl.Parent and lbl.Visible and lbl.Text ~= "" then
+			local lower = string.lower(lbl.Text)
 			for _, kw in ipairs(Config.RaidWinLossKeywords) do
 				if string.find(lower, kw, 1, true) then
 					return true
@@ -747,7 +783,7 @@ end
 local function getNearestRaidEnemy(): (Model?, BasePart?)
 	local folder = workspace:FindFirstChild(Config.RaidEnemiesFolderName)
 	if not folder then return nil, nil end
-	return pickBestFromList(folder:GetDescendants(), false, false)
+	return pickBestFromList(folder:GetChildren(), false, false)
 end
 
 local function getNearestEnemyAny(): (Model?, BasePart?)
@@ -759,17 +795,17 @@ local function getNearestEnemyAny(): (Model?, BasePart?)
 	for _, folderName in ipairs(preferred) do
 		local folder = workspace:FindFirstChild(folderName)
 		if folder then
-			local m, hrp = pickBestFromList(folder:GetDescendants(), false, Config.AutoBoss)
+			local m, hrp = pickBestFromList(folder:GetChildren(), false, Config.AutoBoss)
 			if m and hrp then return m, hrp end
 		end
 	end
 
-	return pickBestFromList(getCachedDescendants(), true, Config.AutoBoss)
+	return pickBestFromList(getEnemySearchPool(), true, Config.AutoBoss)
 end
 
 local function pullSurroundingMobs(centerPos: Vector3, primaryTarget: Model?, radius: number)
-	for _, desc in ipairs(getCachedDescendants()) do
-		local m, hrp = isEnemyModel(desc, true, false)
+	for _, candidate in ipairs(getEnemySearchPool()) do
+		local m, hrp = isEnemyModel(candidate, true, false)
 		if m and hrp and m ~= primaryTarget then
 			local dist = (hrp.Position - centerPos).Magnitude
 			if dist <= radius and dist > 3 then
@@ -1308,21 +1344,23 @@ end)
 
 task.spawn(function()
 	while true do
-		for _, desc in ipairs(getCachedDescendants()) do
-			local m, _, hum = isEnemyModel(desc, false, false)
-			if m and hum then
-				updateESP(m, Config.MobESPEnabled, string.format("%s [%d]", m.Name, math.floor(hum.Health)), Color3.fromRGB(255, 95, 125))
-			elseif desc:IsA("Model") and desc:FindFirstChild("JazzHubESP") then
-				updateESP(desc, false, "", Color3.new())
+		if Config.MobESPEnabled then
+			for _, candidate in ipairs(getEnemySearchPool()) do
+				local m, _, hum = isEnemyModel(candidate, false, false)
+				if m and hum then
+					updateESP(m, true, string.format("%s [%d]", m.Name, math.floor(hum.Health)), Color3.fromRGB(255, 95, 125))
+				end
 			end
 		end
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= player and plr.Character then
-				local pHum = plr.Character:FindFirstChildOfClass("Humanoid")
-				updateESP(plr.Character, Config.PlayerESPEnabled, string.format("%s [%d]", plr.Name, pHum and math.floor(pHum.Health) or 0), Color3.fromRGB(120, 210, 255))
+		if Config.PlayerESPEnabled then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= player and plr.Character then
+					local pHum = plr.Character:FindFirstChildOfClass("Humanoid")
+					updateESP(plr.Character, true, string.format("%s [%d]", plr.Name, pHum and math.floor(pHum.Health) or 0), Color3.fromRGB(120, 210, 255))
+				end
 			end
 		end
-		task.wait(0.6)
+		task.wait(1.0)
 	end
 end)
 
@@ -1367,7 +1405,7 @@ end)
 task.spawn(function()
 	while true do
 		if Config.AutoStore then runAutoStoreOnce() end
-		task.wait(2)
+		task.wait(3)
 	end
 end)
 
@@ -1382,7 +1420,6 @@ task.spawn(function()
 
 		local root = getRootPart()
 		if anyCombatActive() and root then
-			-- Auto-check level and advance to next Island / NPC / Quest stage when reached
 			if Config.AutoLevelProgression and not Config.AutoRaid then
 				local stageIdx, stage = getStageForLevel(State.CurrentLevel)
 				if stage and stageIdx ~= State.CurrentStageIndex then
