@@ -1,122 +1,804 @@
-local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/xHeptc/Kavo-UI-Library/main/source.lua"))()
-local Window = Library.CreateLib("Jazz hub", "Ocean")
-
--- MAIN --
-local Main = Window:NewTab("Main")
-local MainSection = Main:NewSection("Movement")
-
-MainSection:NewButton("Auto farm", "It helps you get levels without doing anything", function()
-    loadstring(game:HttpGet("https://raw.githubusercontent.com/tlredz/Scripts/refs/heads/main/main.luau"))()
-end)
-
-MainSection:NewToggle("Super-Human", "Go fast and jump high", function(state)
-    local Players = game:GetService("Players")
-    local player = Players.LocalPlayer
-    local character = player and (player.Character or player.CharacterAdded:Wait())
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    if not humanoid then return end
-
-    if state then
-        humanoid.UseJumpPower = true
-        humanoid.WalkSpeed = 120
-        humanoid.JumpPower = 120
-    else
-        humanoid.WalkSpeed = 16
-        humanoid.JumpPower = 50
-    end
-end)
-
--- UI SETTINGS (Keybind to Open/Close on PC) --
-local SettingsTab = Window:NewTab("Settings")
-local UISection = SettingsTab:NewSection("UI Controls")
-
-UISection:NewKeybind("Toggle UI", "Press key to open or close the menu", Enum.KeyCode.RightControl, function()
-    Library:ToggleUI()
-end)
-
--- FLOATING OPEN/CLOSE BUTTON (For Mobile & Mouse) --
 local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local player = Players.LocalPlayer
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local function getGuiParent()
-    local ok, core = pcall(function()
-        return game:GetService("CoreGui")
-    end)
-    if ok and core then
-        local testOk = pcall(function()
-            local folder = Instance.new("Folder")
-            folder.Parent = core
-            folder:Destroy()
-        end)
-        if testOk then
-            return core
-        end
-    end
-    return player:WaitForChild("PlayerGui")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local config = {
+	AutoFarm = false,
+	AutoRaid = false,
+	AutoMemeSea = false,
+	AutoStore = false,
+	AttackDelay = 0.35,
+	HoverOffset = Vector3.new(0, 6, 0),
+	MoveSpeed = 65,
+	MaxTweenTime = 1.5,
+
+	-- Customize to match your game's folder/remote names if needed
+	EnemiesFolderName = "Enemies",
+	RaidEnemiesFolderName = "RaidEnemies",
+	MemeSeaEnemiesFolderName = "MemeSeaEnemies",
+	StoreRemoteName = "StoreItem",
+	CodeRemoteName = "RedeemCode",
+	Codes = {
+		"FREESTATS",
+		"MEMESEA",
+		"UPDATE1",
+		"NEWYEAR",
+	},
+}
+
+local activeTween: Tween? = nil
+local statusLabel: TextLabel? = nil
+local toggleSyncers: { [string]: (boolean) -> () } = {}
+
+local function setFeature(featureName: string, enabled: boolean)
+	(config :: any)[featureName] = enabled
+	local syncFn = toggleSyncers[featureName]
+	if syncFn then
+		syncFn(enabled)
+	end
 end
 
-local ToggleGui = Instance.new("ScreenGui")
-local ToggleBtn = Instance.new("TextButton")
-local Corner = Instance.new("UICorner")
+local function updateStatus(text: string)
+	if statusLabel and statusLabel.Parent then
+		local activeModes: { string } = {}
+		if config.AutoFarm then
+			table.insert(activeModes, "Farm")
+		end
+		if config.AutoRaid then
+			table.insert(activeModes, "Raid")
+		end
+		if config.AutoMemeSea then
+			table.insert(activeModes, "MemeSea")
+		end
+		if config.AutoStore then
+			table.insert(activeModes, "Store")
+		end
+		local modeText = #activeModes > 0 and table.concat(activeModes, "+") or "Idle"
+		statusLabel.Text = string.format("%s | [%s] | Hover: %g", text, modeText, config.HoverOffset.Y)
+	end
+end
 
-ToggleGui.Name = "JazzHubToggle"
-ToggleGui.ResetOnSpawn = false
-ToggleGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ToggleGui.Parent = getGuiParent()
+---------------------------------------------------------------------
+-- REMOTE & UTILITY HELPERS
+---------------------------------------------------------------------
+local function findRemote(name: string): Instance?
+	for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+		if obj.Name == name and (obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction")) then
+			return obj
+		end
+	end
+	return nil
+end
 
-ToggleBtn.Name = "ToggleButton"
-ToggleBtn.Parent = ToggleGui
-ToggleBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
-ToggleBtn.Position = UDim2.new(0, 20, 0.5, -25)
-ToggleBtn.Size = UDim2.new(0, 50, 0, 50)
-ToggleBtn.Font = Enum.Font.GothamBold
-ToggleBtn.Text = "JH"
-ToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-ToggleBtn.TextSize = 16
-ToggleBtn.Active = true
+local function invokeRemote(remote: Instance?, ...: any): (boolean, any)
+	if not remote then
+		return false, "Remote not found"
+	end
+	if remote:IsA("RemoteEvent") then
+		remote:FireServer(...)
+		return true, nil
+	elseif remote:IsA("RemoteFunction") then
+		local ok, result = pcall(function(...)
+			return remote:InvokeServer(...)
+		end, ...)
+		return ok, result
+	end
+	return false, "Unsupported remote type"
+end
 
-Corner.CornerRadius = UDim.new(1, 0)
-Corner.Parent = ToggleBtn
+local function runAutoStoreOnce(): number
+	local storedCount = 0
+	local storeRemote = findRemote(config.StoreRemoteName)
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	local char = player.Character
 
--- Smooth drag support for both touch (mobile) and mouse (PC)
-local dragging = false
-local dragStart = Vector2.zero
-local startPos = UDim2.zero
-local moved = false
+	local containers: { Instance } = {}
+	if backpack then
+		table.insert(containers, backpack)
+	end
+	if char then
+		table.insert(containers, char)
+	end
 
-ToggleBtn.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = true
-        moved = false
-        dragStart = input.Position
-        startPos = ToggleBtn.Position
+	for _, container in ipairs(containers) do
+		for _, item in ipairs(container:GetChildren()) do
+			if item:IsA("Tool") then
+				local lowerName = string.lower(item.Name)
+				if not string.find(lowerName, "combat") and not string.find(lowerName, "fist") then
+					local ok = select(1, invokeRemote(storeRemote, item.Name, item))
+					if ok then
+						storedCount += 1
+					end
+				end
+			end
+		end
+	end
 
-        input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End then
-                dragging = false
-            end
-        end)
-    end
+	return storedCount
+end
+
+local function redeemAllCodes(logFn: (string) -> ())
+	local codeRemote = findRemote(config.CodeRemoteName)
+	if not codeRemote then
+		logFn("Remote '" .. config.CodeRemoteName .. "' not found.")
+		return
+	end
+
+	logFn("Redeeming " .. tostring(#config.Codes) .. " codes...")
+	for _, code in ipairs(config.Codes) do
+		local ok, res = invokeRemote(codeRemote, code)
+		if ok then
+			logFn("Sent: " .. code .. (res ~= nil and (" -> " .. tostring(res)) or ""))
+		else
+			logFn("Failed: " .. code .. " (" .. tostring(res) .. ")")
+		end
+		task.wait(0.25)
+	end
+	logFn("Finished redeeming codes.")
+end
+
+---------------------------------------------------------------------
+-- GUI BUILDER (JAZZ HUB STYLE)
+---------------------------------------------------------------------
+local function buildGui()
+	local old = playerGui:FindFirstChild("JazzHubAllInOneGui")
+	if old then
+		old:Destroy()
+	end
+
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "JazzHubAllInOneGui"
+	screenGui.ResetOnSpawn = false
+	screenGui.DisplayOrder = 60
+	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	screenGui.Parent = playerGui
+
+	-- Toggle Pill
+	local pill = Instance.new("TextButton")
+	pill.Name = "TogglePill"
+	pill.Size = UDim2.fromOffset(132, 28)
+	pill.Position = UDim2.fromOffset(14, 72)
+	pill.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
+	pill.BorderSizePixel = 0
+	pill.Text = "Jazz hub [RShift]"
+	pill.TextColor3 = Color3.fromRGB(240, 240, 248)
+	pill.Font = Enum.Font.GothamBold
+	pill.TextSize = 12
+	pill.Parent = screenGui
+	Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 6)
+	local pillStroke = Instance.new("UIStroke", pill)
+	pillStroke.Color = Color3.fromRGB(138, 63, 252)
+	pillStroke.Thickness = 1.2
+
+	-- Main Window
+	local main = Instance.new("Frame")
+	main.Name = "MainFrame"
+	main.Size = UDim2.fromOffset(580, 330)
+	main.Position = UDim2.new(0.5, -290, 0.5, -165)
+	main.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+	main.BorderSizePixel = 0
+	main.Active = true
+	main.Draggable = true
+	main.Parent = screenGui
+	Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
+	local mainStroke = Instance.new("UIStroke", main)
+	mainStroke.Color = Color3.fromRGB(52, 52, 66)
+	mainStroke.Thickness = 1
+
+	-- Header
+	local header = Instance.new("Frame")
+	header.Name = "Header"
+	header.Size = UDim2.new(1, 0, 0, 38)
+	header.BackgroundColor3 = Color3.fromRGB(26, 26, 34)
+	header.BorderSizePixel = 0
+	header.Parent = main
+	Instance.new("UICorner", header).CornerRadius = UDim.new(0, 8)
+
+	local accent = Instance.new("Frame")
+	accent.Size = UDim2.fromOffset(4, 18)
+	accent.Position = UDim2.fromOffset(12, 10)
+	accent.BackgroundColor3 = Color3.fromRGB(138, 63, 252)
+	accent.BorderSizePixel = 0
+	accent.Parent = header
+
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.fromOffset(105, 38)
+	title.Position = UDim2.fromOffset(22, 0)
+	title.BackgroundTransparency = 1
+	title.Text = "JAZZ HUB"
+	title.TextColor3 = Color3.fromRGB(255, 255, 255)
+	title.Font = Enum.Font.GothamBlack
+	title.TextSize = 14
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.Parent = header
+
+	local status = Instance.new("TextLabel")
+	status.Name = "StatusLabel"
+	status.Size = UDim2.fromOffset(325, 24)
+	status.Position = UDim2.new(0.5, -115, 0.5, -12)
+	status.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
+	status.Text = "Idle | [Idle] | Hover: 6"
+	status.TextColor3 = Color3.fromRGB(195, 198, 214)
+	status.Font = Enum.Font.GothamMedium
+	status.TextSize = 11
+	status.Parent = header
+	Instance.new("UICorner", status).CornerRadius = UDim.new(0, 6)
+	statusLabel = status
+
+	local minBtn = Instance.new("TextButton")
+	minBtn.Size = UDim2.fromOffset(24, 24)
+	minBtn.Position = UDim2.new(1, -58, 0.5, -12)
+	minBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 46)
+	minBtn.Text = "-"
+	minBtn.TextColor3 = Color3.fromRGB(235, 235, 245)
+	minBtn.Font = Enum.Font.GothamBold
+	minBtn.TextSize = 14
+	minBtn.Parent = header
+	Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 5)
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.Size = UDim2.fromOffset(24, 24)
+	closeBtn.Position = UDim2.new(1, -30, 0.5, -12)
+	closeBtn.BackgroundColor3 = Color3.fromRGB(52, 28, 34)
+	closeBtn.Text = "X"
+	closeBtn.TextColor3 = Color3.fromRGB(255, 120, 120)
+	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.TextSize = 12
+	closeBtn.Parent = header
+	Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 5)
+
+	-- Sidebar
+	local sidebar = Instance.new("Frame")
+	sidebar.Size = UDim2.fromOffset(150, 276)
+	sidebar.Position = UDim2.fromOffset(10, 44)
+	sidebar.BackgroundColor3 = Color3.fromRGB(24, 24, 31)
+	sidebar.BorderSizePixel = 0
+	sidebar.Parent = main
+	Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 6)
+	Instance.new("UIListLayout", sidebar).Padding = UDim.new(0, 6)
+	local sidePad = Instance.new("UIPadding", sidebar)
+	sidePad.PaddingTop = UDim.new(0, 8)
+	sidePad.PaddingLeft = UDim.new(0, 8)
+	sidePad.PaddingRight = UDim.new(0, 8)
+
+	-- Content Frame
+	local content = Instance.new("Frame")
+	content.Size = UDim2.fromOffset(402, 276)
+	content.Position = UDim2.fromOffset(168, 44)
+	content.BackgroundColor3 = Color3.fromRGB(24, 24, 31)
+	content.BorderSizePixel = 0
+	content.Parent = main
+	Instance.new("UICorner", content).CornerRadius = UDim.new(0, 6)
+
+	local pages: { [string]: ScrollingFrame } = {}
+	local function makePage(name: string): ScrollingFrame
+		local sf = Instance.new("ScrollingFrame")
+		sf.Name = name
+		sf.Size = UDim2.new(1, -16, 1, -16)
+		sf.Position = UDim2.fromOffset(8, 8)
+		sf.BackgroundTransparency = 1
+		sf.BorderSizePixel = 0
+		sf.ScrollBarThickness = 4
+		sf.CanvasSize = UDim2.fromOffset(0, 0)
+		sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		sf.Visible = false
+		sf.Parent = content
+
+		local layout = Instance.new("UIListLayout", sf)
+		layout.Padding = UDim.new(0, 8)
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+
+		pages[name] = sf
+		return sf
+	end
+
+	local mainPage = makePage("MainPage")
+	local miscPage = makePage("MiscPage")
+	local settingsPage = makePage("SettingsPage")
+	mainPage.Visible = true
+
+	local function createToggle(parent: Instance, labelText: string, featureKey: string, initial: boolean)
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -6, 0, 38)
+		row.BackgroundColor3 = Color3.fromRGB(30, 30, 39)
+		row.Parent = parent
+		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(0.72, -10, 1, 0)
+		lbl.Position = UDim2.fromOffset(10, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = labelText
+		lbl.TextColor3 = Color3.fromRGB(235, 236, 245)
+		lbl.Font = Enum.Font.GothamMedium
+		lbl.TextSize = 12
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = row
+
+		local btn = Instance.new("TextButton")
+		btn.Size = UDim2.fromOffset(64, 24)
+		btn.Position = UDim2.new(1, -74, 0.5, -12)
+		btn.Font = Enum.Font.GothamBold
+		btn.TextSize = 11
+		btn.Parent = row
+		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+
+		local current = initial
+		local function applyVisual(val: boolean)
+			current = val
+			btn.Text = val and "ON" or "OFF"
+			btn.BackgroundColor3 = val and Color3.fromRGB(34, 150, 92) or Color3.fromRGB(55, 55, 68)
+			btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		end
+		applyVisual(current)
+
+		toggleSyncers[featureKey] = applyVisual
+
+		btn.MouseButton1Click:Connect(function()
+			local nextVal = not current
+			applyVisual(nextVal)
+			;(config :: any)[featureKey] = nextVal
+			updateStatus(nextVal and (labelText .. " ON") or (labelText .. " OFF"))
+		end)
+	end
+
+	local function createButton(parent: Instance, labelText: string, btnText: string, onClick: () -> ())
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -6, 0, 38)
+		row.BackgroundColor3 = Color3.fromRGB(30, 30, 39)
+		row.Parent = parent
+		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(0.65, -10, 1, 0)
+		lbl.Position = UDim2.fromOffset(10, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = labelText
+		lbl.TextColor3 = Color3.fromRGB(235, 236, 245)
+		lbl.Font = Enum.Font.GothamMedium
+		lbl.TextSize = 12
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = row
+
+		local btn = Instance.new("TextButton")
+		btn.Size = UDim2.fromOffset(105, 24)
+		btn.Position = UDim2.new(1, -115, 0.5, -12)
+		btn.BackgroundColor3 = Color3.fromRGB(138, 63, 252)
+		btn.Text = btnText
+		btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		btn.Font = Enum.Font.GothamBold
+		btn.TextSize = 11
+		btn.Parent = row
+		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+
+		btn.MouseButton1Click:Connect(onClick)
+	end
+
+	local function createNumberInput(parent: Instance, labelText: string, defaultVal: number, onChange: (number) -> ())
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -6, 0, 38)
+		row.BackgroundColor3 = Color3.fromRGB(30, 30, 39)
+		row.Parent = parent
+		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(0.68, -10, 1, 0)
+		lbl.Position = UDim2.fromOffset(10, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = labelText
+		lbl.TextColor3 = Color3.fromRGB(235, 236, 245)
+		lbl.Font = Enum.Font.GothamMedium
+		lbl.TextSize = 12
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = row
+
+		local box = Instance.new("TextBox")
+		box.Size = UDim2.fromOffset(74, 24)
+		box.Position = UDim2.new(1, -84, 0.5, -12)
+		box.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+		box.Text = tostring(defaultVal)
+		box.TextColor3 = Color3.fromRGB(255, 255, 255)
+		box.Font = Enum.Font.GothamBold
+		box.TextSize = 12
+		box.ClearTextOnFocus = false
+		box.Parent = row
+		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
+
+		box.FocusLost:Connect(function()
+			local num = tonumber(box.Text)
+			if num then
+				onChange(num)
+			else
+				box.Text = tostring(defaultVal)
+			end
+		end)
+	end
+
+	local function createTextInput(parent: Instance, labelText: string, defaultVal: string, onChange: (string) -> ())
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -6, 0, 38)
+		row.BackgroundColor3 = Color3.fromRGB(30, 30, 39)
+		row.Parent = parent
+		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(0.55, -10, 1, 0)
+		lbl.Position = UDim2.fromOffset(10, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = labelText
+		lbl.TextColor3 = Color3.fromRGB(235, 236, 245)
+		lbl.Font = Enum.Font.GothamMedium
+		lbl.TextSize = 12
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = row
+
+		local box = Instance.new("TextBox")
+		box.Size = UDim2.fromOffset(145, 24)
+		box.Position = UDim2.new(1, -155, 0.5, -12)
+		box.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+		box.Text = defaultVal
+		box.TextColor3 = Color3.fromRGB(255, 255, 255)
+		box.Font = Enum.Font.GothamBold
+		box.TextSize = 11
+		box.ClearTextOnFocus = false
+		box.Parent = row
+		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
+
+		box.FocusLost:Connect(function()
+			if box.Text ~= "" then
+				onChange(box.Text)
+			else
+				box.Text = defaultVal
+			end
+		end)
+	end
+
+	-- Main Page: Auto Farm, Auto Raid, Auto Meme Sea
+	createToggle(mainPage, "Auto Farm", "AutoFarm", config.AutoFarm)
+	createToggle(mainPage, "Auto Raid", "AutoRaid", config.AutoRaid)
+	createToggle(mainPage, "Auto Meme Sea", "AutoMemeSea", config.AutoMemeSea)
+
+	-- Store & Codes Page
+	createToggle(miscPage, "Auto Store Items", "AutoStore", config.AutoStore)
+
+	local logBox = Instance.new("TextLabel")
+	logBox.Size = UDim2.new(1, -6, 0, 74)
+	logBox.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
+	logBox.Text = "Code & Store Log: Ready"
+	logBox.TextColor3 = Color3.fromRGB(185, 190, 210)
+	logBox.Font = Enum.Font.Code
+	logBox.TextSize = 11
+	logBox.TextWrapped = true
+	logBox.TextXAlignment = Enum.TextXAlignment.Left
+	logBox.TextYAlignment = Enum.TextYAlignment.Top
+	logBox.Parent = miscPage
+	Instance.new("UICorner", logBox).CornerRadius = UDim.new(0, 6)
+	local logPad = Instance.new("UIPadding", logBox)
+	logPad.PaddingTop = UDim.new(0, 6)
+	logPad.PaddingLeft = UDim.new(0, 8)
+	logPad.PaddingRight = UDim.new(0, 8)
+
+	local function appendLog(msg: string)
+		logBox.Text = msg
+		updateStatus(msg)
+	end
+
+	createButton(miscPage, "Redeem All Configured Codes", "Redeem Codes", function()
+		task.spawn(function()
+			redeemAllCodes(appendLog)
+		end)
+	end)
+
+	createButton(miscPage, "Store Backpack Tools Now", "Store Now", function()
+		local count = runAutoStoreOnce()
+		appendLog("Stored " .. tostring(count) .. " item(s).")
+	end)
+
+	-- Settings Page
+	createNumberInput(settingsPage, "Hover Height (Studs)", config.HoverOffset.Y, function(val)
+		config.HoverOffset = Vector3.new(0, math.clamp(val, 1, 35), 0)
+	end)
+
+	createNumberInput(settingsPage, "Tween Speed (Studs/s)", config.MoveSpeed, function(val)
+		config.MoveSpeed = math.clamp(val, 10, 300)
+	end)
+
+	createNumberInput(settingsPage, "Attack Delay (Sec)", config.AttackDelay, function(val)
+		config.AttackDelay = math.clamp(val, 0.05, 5)
+	end)
+
+	createTextInput(settingsPage, "Store Remote Name", config.StoreRemoteName, function(val)
+		config.StoreRemoteName = val
+	end)
+
+	createTextInput(settingsPage, "Code Remote Name", config.CodeRemoteName, function(val)
+		config.CodeRemoteName = val
+	end)
+
+	-- Sidebar Tabs
+	local tabButtons: { [string]: TextButton } = {}
+	local function makeTab(label: string, targetPageName: string, order: number)
+		local btn = Instance.new("TextButton")
+		btn.LayoutOrder = order
+		btn.Size = UDim2.new(1, 0, 0, 32)
+		btn.BackgroundColor3 = Color3.fromRGB(32, 32, 42)
+		btn.Text = label
+		btn.TextColor3 = Color3.fromRGB(220, 222, 235)
+		btn.Font = Enum.Font.GothamBold
+		btn.TextSize = 12
+		btn.Parent = sidebar
+		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+		btn.MouseButton1Click:Connect(function()
+			for pageName, pageFrame in pairs(pages) do
+				pageFrame.Visible = (pageName == targetPageName)
+			end
+			for tabKey, tabBtn in pairs(tabButtons) do
+				local active = (tabKey == label)
+				tabBtn.BackgroundColor3 = active and Color3.fromRGB(138, 63, 252) or Color3.fromRGB(32, 32, 42)
+				tabBtn.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(220, 222, 235)
+			end
+		end)
+
+		tabButtons[label] = btn
+		return btn
+	end
+
+	local autoTab = makeTab("Auto Farm", "MainPage", 1)
+	makeTab("Store & Codes", "MiscPage", 2)
+	makeTab("Settings", "SettingsPage", 3)
+
+	autoTab.BackgroundColor3 = Color3.fromRGB(138, 63, 252)
+	autoTab.TextColor3 = Color3.fromRGB(255, 255, 255)
+
+	local isMinimized = false
+	minBtn.MouseButton1Click:Connect(function()
+		isMinimized = not isMinimized
+		sidebar.Visible = not isMinimized
+		content.Visible = not isMinimized
+		main.Size = isMinimized and UDim2.fromOffset(580, 38) or UDim2.fromOffset(580, 330)
+	end)
+
+	closeBtn.MouseButton1Click:Connect(function()
+		main.Visible = false
+	end)
+
+	pill.MouseButton1Click:Connect(function()
+		main.Visible = not main.Visible
+	end)
+
+	UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if gameProcessed then
+			return
+		end
+		if input.KeyCode == Enum.KeyCode.RightShift then
+			main.Visible = not main.Visible
+		end
+	end)
+end
+
+buildGui()
+
+---------------------------------------------------------------------
+-- MOVEMENT & COMBAT LOOP
+---------------------------------------------------------------------
+local function getRootPart(): BasePart?
+	local char = player.Character
+	if not char then
+		return nil
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not hum or hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead or not root then
+		return nil
+	end
+	return root
+end
+
+local function isEnemyModel(obj: Instance): (Model?, BasePart?)
+	local char = player.Character
+	if not obj:IsA("Model") or obj == char then
+		return nil, nil
+	end
+	local hum = obj:FindFirstChildOfClass("Humanoid")
+	local hrp = obj:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if hum and hrp and hum.Health > 0 and hum:GetState() ~= Enum.HumanoidStateType.Dead and hrp.Parent then
+		return obj, hrp
+	end
+	return nil, nil
+end
+
+local function getNearestEnemyAny(): (Model?, BasePart?)
+	local root = getRootPart()
+	if not root then
+		return nil, nil
+	end
+
+	-- Prefer known folders first if they have valid mobs
+	local preferredNames = {}
+	if config.AutoRaid then
+		table.insert(preferredNames, config.RaidEnemiesFolderName)
+	end
+	if config.AutoMemeSea then
+		table.insert(preferredNames, config.MemeSeaEnemiesFolderName)
+	end
+	if config.AutoFarm then
+		table.insert(preferredNames, config.EnemiesFolderName)
+	end
+	table.insert(preferredNames, config.EnemiesFolderName)
+
+	local bestModel: Model? = nil
+	local bestRoot: BasePart? = nil
+	local bestDist = math.huge
+
+	for _, folderName in ipairs(preferredNames) do
+		local folder = workspace:FindFirstChild(folderName)
+		if folder then
+			for _, desc in ipairs(folder:GetDescendants()) do
+				local m, hrp = isEnemyModel(desc)
+				if m and hrp then
+					local d = (hrp.Position - root.Position).Magnitude
+					if d < bestDist then
+						bestDist = d
+						bestModel = m
+						bestRoot = hrp
+					end
+				end
+			end
+		end
+	end
+
+	-- Fallback: scan workspace if custom folder names are used
+	if not bestModel then
+		for _, desc in ipairs(workspace:GetDescendants()) do
+			local m, hrp = isEnemyModel(desc)
+			if m and hrp then
+				local d = (hrp.Position - root.Position).Magnitude
+				if d < bestDist then
+					bestDist = d
+					bestModel = m
+					bestRoot = hrp
+				end
+			end
+		end
+	end
+
+	return bestModel, bestRoot
+end
+
+local function anyCombatActive(): boolean
+	return config.AutoFarm or config.AutoRaid or config.AutoMemeSea
+end
+
+local function cancelActiveTween()
+	if activeTween then
+		activeTween:Cancel()
+		activeTween = nil
+	end
+end
+
+local function setHoverPhysics(root: BasePart, hovering: boolean)
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	local hum = root.Parent and root.Parent:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.PlatformStand = hovering
+	end
+end
+
+local function moveToTarget(targetPos: Vector3, lookAtPos: Vector3)
+	local root = getRootPart()
+	if not root then
+		cancelActiveTween()
+		return
+	end
+
+	local distance = (targetPos - root.Position).Magnitude
+	if distance < 0.5 then
+		root.CFrame = CFrame.lookAt(targetPos, lookAtPos)
+		root.AssemblyLinearVelocity = Vector3.zero
+		return
+	end
+
+	local duration = math.clamp(distance / math.max(config.MoveSpeed, 1), 0.05, config.MaxTweenTime)
+	local goalCFrame = CFrame.lookAt(targetPos, lookAtPos)
+
+	cancelActiveTween()
+	local tween = TweenService:Create(
+		root,
+		TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+		{ CFrame = goalCFrame }
+	)
+	activeTween = tween
+
+	local completed = false
+	local conn: RBXScriptConnection?
+	conn = tween.Completed:Connect(function()
+		completed = true
+		if activeTween == tween then
+			activeTween = nil
+		end
+		if conn then
+			conn:Disconnect()
+		end
+	end)
+
+	tween:Play()
+
+	while not completed do
+		if not anyCombatActive() or not getRootPart() then
+			cancelActiveTween()
+			break
+		end
+		RunService.Heartbeat:Wait()
+	end
+
+	if conn and conn.Connected then
+		conn:Disconnect()
+	end
+end
+
+player.CharacterAdded:Connect(function(char)
+	cancelActiveTween()
+	setFeature("AutoFarm", false)
+	setFeature("AutoRaid", false)
+	setFeature("AutoMemeSea", false)
+	local hum = char:WaitForChild("Humanoid", 5) :: Humanoid?
+	if hum then
+		hum.Died:Connect(function()
+			cancelActiveTween()
+		end)
+	end
 end)
 
-UserInputService.InputChanged:Connect(function(input)
-    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-        local delta = input.Position - dragStart
-        if delta.Magnitude > 6 then
-            moved = true
-        end
-        ToggleBtn.Position = UDim2.new(
-            startPos.X.Scale,
-            startPos.X.Offset + delta.X,
-            startPos.Y.Scale,
-            startPos.Y.Offset + delta.Y
-        )
-    end
+-- Auto Store background loop
+task.spawn(function()
+	while true do
+		if config.AutoStore then
+			runAutoStoreOnce()
+		end
+		task.wait(2)
+	end
 end)
 
-ToggleBtn.MouseButton1Click:Connect(function()
-    if not moved then
-        Library:ToggleUI()
-    end
+-- Main Farm / Raid / Meme Sea loop
+task.spawn(function()
+	while true do
+		local root = getRootPart()
+		if anyCombatActive() and root then
+			local target, targetHRP = getNearestEnemyAny()
+
+			if target and targetHRP then
+				updateStatus("Target: " .. target.Name)
+				setHoverPhysics(root, true)
+				local desiredPos = targetHRP.Position + config.HoverOffset
+				moveToTarget(desiredPos, targetHRP.Position)
+
+				local stillValid, currentHRP = isEnemyModel(target)
+				local currentRoot = getRootPart()
+				if stillValid and currentHRP and currentRoot and anyCombatActive() then
+					currentRoot.CFrame = CFrame.lookAt(currentHRP.Position + config.HoverOffset, currentHRP.Position)
+					currentRoot.AssemblyLinearVelocity = Vector3.zero
+					-- Trigger your legitimate weapon/skill action here
+				end
+			else
+				updateStatus("No Target")
+				setHoverPhysics(root, false)
+				cancelActiveTween()
+			end
+		else
+			updateStatus("Idle")
+			cancelActiveTween()
+			if root then
+				setHoverPhysics(root, false)
+			end
+		end
+
+		task.wait(config.AttackDelay)
+	end
 end)
