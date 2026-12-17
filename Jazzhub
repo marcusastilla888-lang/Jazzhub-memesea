@@ -1,70 +1,378 @@
+--!strict
+---------------------------------------------------------------------
+-- JAZZHUB // MEME SEA EXPANDED MODULE HUB + LEVEL AUTO PROGRESSION
+---------------------------------------------------------------------
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TeleportService = game:GetService("TeleportService")
+
+local VirtualInputManager: any = nil
+pcall(function()
+	VirtualInputManager = game:GetService("VirtualInputManager")
+end)
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
-local config = {
+---------------------------------------------------------------------
+-- CONFIGURATION & GAME DATA TABLES
+---------------------------------------------------------------------
+local Config = {
+	HubName = "JAZZHUB",
+	Version = "v2.6 // MEME SEA",
+
+	-- Main Farming Modes
 	AutoFarm = false,
+	AutoLevelProgression = true, -- Automatically checks level & advances to next island/NPC/quest
+	AutoQuest = false,
+	AutoBoss = false,
 	AutoRaid = false,
 	AutoMemeSea = false,
+	BossPriority = true,
+	BringMobs = false,
 	AutoStore = false,
-	AttackDelay = 0.35,
-	HoverOffset = Vector3.new(0, 6, 0),
-	MoveSpeed = 65,
-	MaxTweenTime = 1.5,
+	AutoEquip = true,
+	AutoAttack = true,
+	AutoAttackClickFallback = true,
+	AutoSkills = false,
+	KeepActiveOnRespawn = true,
+	AntiAFK = true,
 
-	-- Customize to match your game's folder/remote names if needed
+	-- Raid Cycle (10s Circle Wait -> Auto Kill Surrounding -> Win/Loss Reset -> Loop)
+	RaidWaitSeconds = 10,
+	RaidKillRadius = 60,
+	RaidWinLossKeywords = {
+		"you won",
+		"victory",
+		"raid complete",
+		"raid completed",
+		"raid cleared",
+		"you lost",
+		"defeat",
+		"raid failed",
+		"time up",
+		"time's up",
+		"game over",
+		"reward",
+	},
+
+	-- Auto Put Stats
+	AutoStats = false,
+	StatAmount = 1,
+	StatDelay = 0.35,
+	StatMelee = true,
+	StatDefense = false,
+	StatSword = false,
+	StatPower = false,
+
+	-- Player & Movement
+	FlyEnabled = false,
+	FlySpeed = 85,
+	NoClipEnabled = false,
+	InfiniteJump = false,
+	CustomWalkSpeedEnabled = false,
+	WalkSpeedValue = 32,
+	CustomJumpPowerEnabled = false,
+	JumpPowerValue = 65,
+
+	-- Visuals / ESP
+	MobESPEnabled = false,
+	PlayerESPEnabled = false,
+
+	-- Combat & Movement Tuning
+	AttackDelay = 0.12,
+	SkillCooldown = 1.0,
+	HoverOffset = Vector3.new(0, 12, 0),
+	BringDistance = 40,
+	MoveSpeed = 140,
+	SnapDistance = 28,
+	MaxTweenTime = 0.85,
+	ScanCacheTime = 0.5,
+
+	-- Raid & Quest Remote Names
+	RaidEntranceName = "Raid",
+	RaidRemoteName = "StartRaid",
+	RaidPosition = Vector3.zero,
+	QuestRemoteName = "StartQuest",
+	StoreRemoteName = "StoreItem",
+	CodeRemoteName = "RedeemCode",
+	StatsRemoteName = "AddPoint",
+
+	-- Filters & Keybinds
+	TargetFilter = "",
+	BossFilter = "",
+	WeaponName = "",
+	IgnoreKeywords = {
+		"rickroll",
+		"rick",
+		"shop",
+		"sell",
+		"merchant",
+		"vendor",
+		"npc",
+		"quest",
+		"dealer",
+		"store",
+		"gacha",
+		"blacksmith",
+		"spinner",
+		"spin",
+	},
+	SkillKeys = {
+		Enum.KeyCode.Z,
+		Enum.KeyCode.X,
+		Enum.KeyCode.C,
+		Enum.KeyCode.V,
+	},
+
+	-- Folders & Codes
 	EnemiesFolderName = "Enemies",
 	RaidEnemiesFolderName = "RaidEnemies",
 	MemeSeaEnemiesFolderName = "MemeSeaEnemies",
-	StoreRemoteName = "StoreItem",
-	CodeRemoteName = "RedeemCode",
 	Codes = {
 		"FREESTATS",
 		"MEMESEA",
 		"UPDATE1",
 		"NEWYEAR",
 	},
+
+	-- Level Progression Stages (Edit MinLevel, Island, NPC/Quest, Mob & IslandPos to match your game)
+	LevelProgression = {
+		{ MinLevel = 1, Island = "Starter Island", NPC = "Starter NPC", QuestId = "Quest1", Mob = "", IslandPos = Vector3.new(0, 20, 0) },
+		{ MinLevel = 25, Island = "Second Island", NPC = "Second Quest NPC", QuestId = "Quest2", Mob = "", IslandPos = Vector3.new(180, 20, 0) },
+		{ MinLevel = 60, Island = "Third Island", NPC = "Third Quest NPC", QuestId = "Quest3", Mob = "", IslandPos = Vector3.new(360, 20, 0) },
+		{ MinLevel = 100, Island = "Meme Sea Zone", NPC = "Meme Sea NPC", QuestId = "MemeQuest", Mob = "", IslandPos = Vector3.new(540, 25, 0) },
+	},
+
+	-- Expandable Quest & Island Tables (Customize per island/zone)
+	Quests = {
+		{ Name = "Starter Quest", QuestId = "Quest1", Mob = "Floppa", Pos = Vector3.new(0, 20, 0) },
+		{ Name = "Meme Zone Quest", QuestId = "Quest2", Mob = "Doge", Pos = Vector3.new(150, 20, 0) },
+		{ Name = "Boss Hunt", QuestId = "BossQuest", Mob = "Boss", Pos = Vector3.new(300, 25, 0) },
+	},
+
+	Teleports = {
+		{ Name = "Spawn / Starter", Pos = Vector3.new(0, 20, 0) },
+		{ Name = "Raid Circle", Pos = Vector3.new(0, 20, 0) },
+		{ Name = "Meme Sea Zone", Pos = Vector3.new(0, 20, 0) },
+		{ Name = "Boss Arena", Pos = Vector3.new(300, 25, 0) },
+	},
 }
 
-local activeTween: Tween? = nil
-local statusLabel: TextLabel? = nil
-local toggleSyncers: { [string]: (boolean) -> () } = {}
+---------------------------------------------------------------------
+-- RUNTIME STATE & MODULES
+---------------------------------------------------------------------
+local State = {
+	ActiveTween = nil :: Tween?,
+	StatusLabel = nil :: TextLabel?,
+	ToggleSyncers = {} :: { [string]: (boolean) -> () },
+	LastSkillTime = 0,
+	LastQuestTime = 0,
+	CachedDescendants = {} :: { Instance },
+	LastScanTime = 0,
+	RaidCycleActive = false,
+	RaidAutoKillSurrounding = false,
+	RaidEndedCooldownUntil = 0,
+	FlyBV = nil :: BodyVelocity?,
+	FlyBG = nil :: BodyGyro?,
+	CurrentStageIndex = 0,
+	CurrentLevel = 1,
+}
 
-local function setFeature(featureName: string, enabled: boolean)
-	(config :: any)[featureName] = enabled
-	local syncFn = toggleSyncers[featureName]
-	if syncFn then
-		syncFn(enabled)
+local function setFeature(key: string, val: boolean)
+	(Config :: any)[key] = val
+	local fn = State.ToggleSyncers[key]
+	if fn then
+		fn(val)
 	end
 end
 
-local function updateStatus(text: string)
-	if statusLabel and statusLabel.Parent then
-		local activeModes: { string } = {}
-		if config.AutoFarm then
-			table.insert(activeModes, "Farm")
-		end
-		if config.AutoRaid then
-			table.insert(activeModes, "Raid")
-		end
-		if config.AutoMemeSea then
-			table.insert(activeModes, "MemeSea")
-		end
-		if config.AutoStore then
-			table.insert(activeModes, "Store")
-		end
-		local modeText = #activeModes > 0 and table.concat(activeModes, "+") or "Idle"
-		statusLabel.Text = string.format("%s | [%s] | Hover: %g", text, modeText, config.HoverOffset.Y)
+local function anyCombatActive(): boolean
+	return Config.AutoFarm or Config.AutoQuest or Config.AutoBoss or Config.AutoRaid or Config.AutoMemeSea
+end
+
+local function updateStatus(msg: string)
+	if State.StatusLabel and State.StatusLabel.Parent then
+		local active: { string } = {}
+		if Config.AutoFarm then table.insert(active, "Farm") end
+		if Config.AutoLevelProgression then table.insert(active, "Lv" .. tostring(State.CurrentLevel)) end
+		if Config.AutoQuest then table.insert(active, "Quest") end
+		if Config.AutoBoss then table.insert(active, "Boss") end
+		if Config.AutoRaid then table.insert(active, State.RaidAutoKillSurrounding and "Raid+KillAll" or "Raid") end
+		if Config.AutoMemeSea then table.insert(active, "MemeSea") end
+		if Config.BringMobs then table.insert(active, "Bring") end
+		if Config.AutoStats then table.insert(active, "Stats") end
+		if Config.AutoStore then table.insert(active, "Store") end
+		if Config.FlyEnabled then table.insert(active, "Fly") end
+		if Config.NoClipEnabled then table.insert(active, "NoClip") end
+		local tag = #active > 0 and table.concat(active, "+") or "Idle"
+		State.StatusLabel.Text = string.format("%s | [%s] | Hover: %g", msg, tag, Config.HoverOffset.Y)
 	end
 end
 
 ---------------------------------------------------------------------
--- REMOTE & UTILITY HELPERS
+-- PLAYER LEVEL & STAGE PROGRESSION MODULE
+---------------------------------------------------------------------
+local function parseNumberFromString(text: string): number?
+	local cleaned = string.gsub(text, ",", "")
+	local match = string.match(cleaned, "lv%.?%s*(%d+)") or string.match(cleaned, "level%s*:?%s*(%d+)") or string.match(cleaned, "^%s*(%d+)%s*$")
+	if match then
+		return tonumber(match)
+	end
+	return nil
+end
+
+local function getPlayerLevel(): number
+	local leaderstats = player:FindFirstChild("leaderstats")
+	if leaderstats then
+		for _, stat in ipairs(leaderstats:GetChildren()) do
+			local lower = string.lower(stat.Name)
+			if string.find(lower, "level", 1, true) or lower == "lvl" or lower == "lv" then
+				if stat:IsA("IntValue") or stat:IsA("NumberValue") then
+					return math.max(1, math.floor(stat.Value))
+				elseif stat:IsA("StringValue") then
+					local parsed = tonumber(stat.Value)
+					if parsed then
+						return math.max(1, math.floor(parsed))
+					end
+				end
+			end
+		end
+	end
+
+	local attrLevel = player:GetAttribute("Level") or player:GetAttribute("Lvl")
+	if type(attrLevel) == "number" then
+		return math.max(1, math.floor(attrLevel))
+	end
+
+	for _, obj in ipairs(playerGui:GetDescendants()) do
+		if obj:IsA("TextLabel") and obj.Visible and obj.Text ~= "" and #obj.Text <= 24 then
+			local lower = string.lower(obj.Name .. " " .. obj.Text)
+			if string.find(lower, "lv", 1, true) or string.find(lower, "level", 1, true) then
+				local num = parseNumberFromString(obj.Text)
+				if num and num >= 1 and num <= 999999 then
+					return math.floor(num)
+				end
+			end
+		end
+	end
+
+	return math.max(1, State.CurrentLevel)
+end
+
+local function getStageForLevel(level: number): (number, any?)
+	local chosenIndex = 1
+	local chosenStage = Config.LevelProgression[1]
+	for idx, stage in ipairs(Config.LevelProgression) do
+		if level >= stage.MinLevel then
+			chosenIndex = idx
+			chosenStage = stage
+		else
+			break
+		end
+	end
+	return chosenIndex, chosenStage
+end
+
+---------------------------------------------------------------------
+-- CHARACTER, MOVEMENT & PHYSICS MODULE
+---------------------------------------------------------------------
+local function getCharacterParts(): (Model?, Humanoid?, BasePart?)
+	local char = player.Character
+	if not char then
+		return nil, nil, nil
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not hum or hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead or not root then
+		return nil, nil, nil
+	end
+	return char, hum, root
+end
+
+local function getRootPart(): BasePart?
+	local _, _, root = getCharacterParts()
+	return root
+end
+
+local function cancelActiveTween()
+	if State.ActiveTween then
+		State.ActiveTween:Cancel()
+		State.ActiveTween = nil
+	end
+end
+
+local function clearFlyMovers()
+	if State.FlyBV then State.FlyBV:Destroy(); State.FlyBV = nil end
+	if State.FlyBG then State.FlyBG:Destroy(); State.FlyBG = nil end
+end
+
+local function setHoverPhysics(root: BasePart, hovering: boolean)
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	local hum = root.Parent and root.Parent:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.PlatformStand = hovering
+	end
+end
+
+local function teleportRootTo(pos: Vector3, lookAtPos: Vector3?)
+	local root = getRootPart()
+	if not root then return end
+	cancelActiveTween()
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	root.CFrame = lookAtPos and CFrame.lookAt(pos, lookAtPos) or CFrame.new(pos)
+end
+
+local function moveToTarget(targetPos: Vector3, lookAtPos: Vector3)
+	local root = getRootPart()
+	if not root then
+		cancelActiveTween()
+		return
+	end
+
+	local dist = (targetPos - root.Position).Magnitude
+	if dist <= Config.SnapDistance then
+		cancelActiveTween()
+		root.CFrame = CFrame.lookAt(targetPos, lookAtPos)
+		root.AssemblyLinearVelocity = Vector3.zero
+		return
+	end
+
+	local duration = math.clamp(dist / math.max(Config.MoveSpeed, 1), 0.04, Config.MaxTweenTime)
+	cancelActiveTween()
+	local tween = TweenService:Create(
+		root,
+		TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
+		{ CFrame = CFrame.lookAt(targetPos, lookAtPos) }
+	)
+	State.ActiveTween = tween
+
+	local done = false
+	local conn: RBXScriptConnection?
+	conn = tween.Completed:Connect(function()
+		done = true
+		if State.ActiveTween == tween then State.ActiveTween = nil end
+		if conn then conn:Disconnect() end
+	end)
+
+	tween:Play()
+	while not done do
+		if not anyCombatActive() or not getRootPart() then
+			cancelActiveTween()
+			break
+		end
+		RunService.Heartbeat:Wait()
+	end
+	if conn and conn.Connected then conn:Disconnect() end
+end
+
+---------------------------------------------------------------------
+-- REMOTES, STATS, STORE, CODES & SERVER MODULE
 ---------------------------------------------------------------------
 local function findRemote(name: string): Instance?
 	for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
@@ -76,80 +384,408 @@ local function findRemote(name: string): Instance?
 end
 
 local function invokeRemote(remote: Instance?, ...: any): (boolean, any)
-	if not remote then
-		return false, "Remote not found"
-	end
+	if not remote then return false, "Remote not found" end
 	if remote:IsA("RemoteEvent") then
 		remote:FireServer(...)
 		return true, nil
 	elseif remote:IsA("RemoteFunction") then
-		local ok, result = pcall(function(...)
+		local ok, res = pcall(function(...)
 			return remote:InvokeServer(...)
 		end, ...)
-		return ok, result
+		return ok, res
 	end
-	return false, "Unsupported remote type"
+	return false, "Unsupported remote"
+end
+
+local function scanRemotesSummary(): string
+	local names: { string } = {}
+	for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+		if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
+			table.insert(names, obj.Name)
+		end
+	end
+	if #names == 0 then return "No remotes found." end
+	local slice: { string } = {}
+	for i = 1, math.min(#names, 14) do
+		table.insert(slice, names[i])
+	end
+	return string.format("Remotes (%d): %s", #names, table.concat(slice, ", "))
+end
+
+local function getSelectedStats(): { string }
+	local out: { string } = {}
+	if Config.StatMelee then table.insert(out, "Melee") end
+	if Config.StatDefense then table.insert(out, "Defense") end
+	if Config.StatSword then table.insert(out, "Sword") end
+	if Config.StatPower then table.insert(out, "Power") end
+	return out
+end
+
+local function runAutoStatsOnce(): (boolean, string)
+	local remote = findRemote(Config.StatsRemoteName)
+	if not remote then return false, "Remote '" .. Config.StatsRemoteName .. "' missing." end
+	local chosen = getSelectedStats()
+	if #chosen == 0 then return false, "No stats selected." end
+	local sent = 0
+	for _, statName in ipairs(chosen) do
+		if select(1, invokeRemote(remote, statName, Config.StatAmount)) then
+			sent += 1
+		end
+	end
+	return sent > 0, "Added " .. tostring(Config.StatAmount) .. " -> " .. table.concat(chosen, ", ")
 end
 
 local function runAutoStoreOnce(): number
-	local storedCount = 0
-	local storeRemote = findRemote(config.StoreRemoteName)
+	local count = 0
+	local remote = findRemote(Config.StoreRemoteName)
 	local backpack = player:FindFirstChildOfClass("Backpack")
 	local char = player.Character
+	local bags: { Instance } = {}
+	if backpack then table.insert(bags, backpack) end
+	if char then table.insert(bags, char) end
 
-	local containers: { Instance } = {}
-	if backpack then
-		table.insert(containers, backpack)
-	end
-	if char then
-		table.insert(containers, char)
-	end
-
-	for _, container in ipairs(containers) do
-		for _, item in ipairs(container:GetChildren()) do
+	for _, bag in ipairs(bags) do
+		for _, item in ipairs(bag:GetChildren()) do
 			if item:IsA("Tool") then
-				local lowerName = string.lower(item.Name)
-				if not string.find(lowerName, "combat") and not string.find(lowerName, "fist") then
-					local ok = select(1, invokeRemote(storeRemote, item.Name, item))
-					if ok then
-						storedCount += 1
+				local lower = string.lower(item.Name)
+				if not string.find(lower, "combat", 1, true) and not string.find(lower, "fist", 1, true) then
+					if select(1, invokeRemote(remote, item.Name, item)) then
+						count += 1
 					end
 				end
 			end
 		end
 	end
-
-	return storedCount
+	return count
 end
 
 local function redeemAllCodes(logFn: (string) -> ())
-	local codeRemote = findRemote(config.CodeRemoteName)
-	if not codeRemote then
-		logFn("Remote '" .. config.CodeRemoteName .. "' not found.")
+	local remote = findRemote(Config.CodeRemoteName)
+	if not remote then
+		logFn("Remote '" .. Config.CodeRemoteName .. "' missing.")
 		return
 	end
-
-	logFn("Redeeming " .. tostring(#config.Codes) .. " codes...")
-	for _, code in ipairs(config.Codes) do
-		local ok, res = invokeRemote(codeRemote, code)
-		if ok then
-			logFn("Sent: " .. code .. (res ~= nil and (" -> " .. tostring(res)) or ""))
-		else
-			logFn("Failed: " .. code .. " (" .. tostring(res) .. ")")
-		end
+	logFn("Redeeming " .. tostring(#Config.Codes) .. " codes...")
+	for _, code in ipairs(Config.Codes) do
+		local ok, res = invokeRemote(remote, code)
+		logFn((ok and "Sent: " or "Failed: ") .. code .. (res ~= nil and (" (" .. tostring(res) .. ")") or ""))
 		task.wait(0.25)
 	end
-	logFn("Finished redeeming codes.")
+	logFn("Code redemption complete.")
+end
+
+local function rejoinCurrentServer()
+	pcall(function()
+		TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
+	end)
 end
 
 ---------------------------------------------------------------------
--- GUI BUILDER (JAZZ HUB STYLE)
+-- ESP / VISUALS MODULE
+---------------------------------------------------------------------
+local function updateESP(targetModel: Model, enabled: boolean, tagText: string, color: Color3)
+	local existing = targetModel:FindFirstChild("JazzHubESP") :: BillboardGui?
+	if not enabled then
+		if existing then existing:Destroy() end
+		return
+	end
+	local hrp = targetModel:FindFirstChild("HumanoidRootPart") :: BasePart? or targetModel:FindFirstChildWhichIsA("BasePart")
+	if not hrp then return end
+
+	if not existing then
+		local bg = Instance.new("BillboardGui")
+		bg.Name = "JazzHubESP"
+		bg.Size = UDim2.fromOffset(120, 26)
+		bg.StudsOffset = Vector3.new(0, 3, 0)
+		bg.AlwaysOnTop = true
+		bg.Adornee = hrp
+		bg.Parent = targetModel
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.fromScale(1, 1)
+		lbl.BackgroundTransparency = 1
+		lbl.TextStrokeTransparency = 0.2
+		lbl.Font = Enum.Font.GothamBold
+		lbl.TextSize = 12
+		lbl.TextColor3 = color
+		lbl.Text = tagText
+		lbl.Parent = bg
+	else
+		local lbl = existing:FindFirstChildOfClass("TextLabel")
+		if lbl then
+			lbl.Text = tagText
+			lbl.TextColor3 = color
+		end
+	end
+end
+
+---------------------------------------------------------------------
+-- COMBAT, TARGETING & RAID MODULE
+---------------------------------------------------------------------
+local function getCachedDescendants(): { Instance }
+	local now = os.clock()
+	if #State.CachedDescendants == 0 or (now - State.LastScanTime) >= Config.ScanCacheTime then
+		State.LastScanTime = now
+		State.CachedDescendants = workspace:GetDescendants()
+	end
+	return State.CachedDescendants
+end
+
+local function hasIgnoredNameOrParent(model: Model): boolean
+	local cur: Instance? = model
+	while cur and cur ~= workspace do
+		local lower = string.lower(cur.Name)
+		for _, kw in ipairs(Config.IgnoreKeywords) do
+			if string.find(lower, kw, 1, true) then
+				return true
+			end
+		end
+		if cur:FindFirstChildOfClass("ProximityPrompt") or cur:FindFirstChildWhichIsA("ClickDetector", true) then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local function isBossModel(model: Model, hum: Humanoid): boolean
+	local lower = string.lower(model.Name)
+	return string.find(lower, "boss", 1, true) ~= nil
+		or string.find(lower, "king", 1, true) ~= nil
+		or string.find(lower, "lord", 1, true) ~= nil
+		or hum.MaxHealth >= 50000
+end
+
+local function getEffectiveTargetFilter(): string
+	if Config.TargetFilter ~= "" then
+		return Config.TargetFilter
+	end
+	if Config.AutoLevelProgression then
+		local _, stage = getStageForLevel(State.CurrentLevel)
+		if stage and stage.Mob and stage.Mob ~= "" then
+			return stage.Mob
+		end
+	end
+	return ""
+end
+
+local function isEnemyModel(obj: Instance, requireActiveMob: boolean?, forceBossOnly: boolean?): (Model?, BasePart?, Humanoid?)
+	local char = player.Character
+	if not obj:IsA("Model") or obj == char then return nil, nil, nil end
+	if hasIgnoredNameOrParent(obj) then return nil, nil, nil end
+
+	local hum = obj:FindFirstChildOfClass("Humanoid")
+	local hrp = obj:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not hum or not hrp or hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead or not hrp.Parent then
+		return nil, nil, nil
+	end
+	if requireActiveMob and hrp.Anchored then
+		return nil, nil, nil
+	end
+
+	if forceBossOnly and not isBossModel(obj, hum) then
+		return nil, nil, nil
+	end
+
+	local activeFilter = forceBossOnly and Config.BossFilter or getEffectiveTargetFilter()
+	if activeFilter ~= "" then
+		if not string.find(string.lower(obj.Name), string.lower(activeFilter), 1, true) then
+			return nil, nil, nil
+		end
+	end
+
+	return obj, hrp, hum
+end
+
+local function getEquippedOrTargetTool(): Tool?
+	local char, hum = getCharacterParts()
+	if not char or not hum then return nil end
+
+	local equipped = char:FindFirstChildOfClass("Tool")
+	if equipped then
+		if Config.WeaponName == "" or string.find(string.lower(equipped.Name), string.lower(Config.WeaponName), 1, true) then
+			return equipped
+		end
+	end
+
+	if not Config.AutoEquip then return equipped end
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	if not backpack then return equipped end
+
+	local chosen: Tool? = nil
+	if Config.WeaponName ~= "" then
+		local targetLower = string.lower(Config.WeaponName)
+		for _, item in ipairs(backpack:GetChildren()) do
+			if item:IsA("Tool") and string.find(string.lower(item.Name), targetLower, 1, true) then
+				chosen = item
+				break
+			end
+		end
+	end
+	if not chosen then
+		chosen = backpack:FindFirstChildOfClass("Tool")
+	end
+	if chosen then
+		hum:EquipTool(chosen)
+		return chosen
+	end
+	return equipped
+end
+
+local function triggerCombatActions()
+	local tool = getEquippedOrTargetTool()
+	if Config.AutoAttack then
+		if tool then
+			pcall(function() tool:Activate() end)
+		end
+		if Config.AutoAttackClickFallback and VirtualInputManager then
+			local cam = workspace.CurrentCamera
+			local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+			local cx, cy = math.floor(vp.X * 0.5), math.floor(vp.Y * 0.5)
+			pcall(function()
+				VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+				task.wait(0.015)
+				VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
+			end)
+		end
+	end
+
+	if Config.AutoSkills and VirtualInputManager and (os.clock() - State.LastSkillTime >= Config.SkillCooldown) then
+		State.LastSkillTime = os.clock()
+		task.spawn(function()
+			for _, kc in ipairs(Config.SkillKeys) do
+				if not anyCombatActive() then break end
+				pcall(function()
+					VirtualInputManager:SendKeyEvent(true, kc, false, game)
+					task.wait(0.04)
+					VirtualInputManager:SendKeyEvent(false, kc, false, game)
+				end)
+				task.wait(0.08)
+			end
+		end)
+	end
+end
+
+local function isCurrentlyInRaid(): boolean
+	for _, obj in ipairs(playerGui:GetDescendants()) do
+		if obj:IsA("TextLabel") and obj.Visible then
+			local t = string.lower(obj.Text)
+			if string.find(t, "wave", 1, true) or string.find(t, "time left", 1, true) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function hasRaidWinOrLossNotification(): boolean
+	for _, obj in ipairs(playerGui:GetDescendants()) do
+		if obj:IsA("TextLabel") and obj.Visible and obj.Text ~= "" then
+			local lower = string.lower(obj.Text)
+			for _, kw in ipairs(Config.RaidWinLossKeywords) do
+				if string.find(lower, kw, 1, true) then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function getRaidEntrancePosition(): Vector3?
+	for _, obj in ipairs(getCachedDescendants()) do
+		local lower = string.lower(obj.Name)
+		if lower == string.lower(Config.RaidEntranceName) or string.find(lower, "raid", 1, true) then
+			if obj:IsA("BasePart") then
+				return obj.Position
+			elseif obj:IsA("Model") then
+				local p = obj:FindFirstChild("HumanoidRootPart") :: BasePart? or obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
+				if p then return p.Position end
+			end
+		end
+	end
+	if Config.RaidPosition ~= Vector3.zero then
+		return Config.RaidPosition
+	end
+	return nil
+end
+
+local function pickBestFromList(candidates: { Instance }, requireActiveMob: boolean?, forceBossOnly: boolean?): (Model?, BasePart?)
+	local root = getRootPart()
+	if not root then return nil, nil end
+
+	local bestBossM: Model? = nil
+	local bestBossP: BasePart? = nil
+	local bestBossD = math.huge
+
+	local bestM: Model? = nil
+	local bestP: BasePart? = nil
+	local bestD = math.huge
+
+	for _, desc in ipairs(candidates) do
+		local m, hrp, hum = isEnemyModel(desc, requireActiveMob, forceBossOnly)
+		if m and hrp and hum then
+			local d = (hrp.Position - root.Position).Magnitude
+			if Config.BossPriority and isBossModel(m, hum) then
+				if d < bestBossD then
+					bestBossD = d
+					bestBossM = m
+					bestBossP = hrp
+				end
+			end
+			if d < bestD then
+				bestD = d
+				bestM = m
+				bestP = hrp
+			end
+		end
+	end
+
+	return bestBossM or bestM, bestBossP or bestP
+end
+
+local function getNearestRaidEnemy(): (Model?, BasePart?)
+	local folder = workspace:FindFirstChild(Config.RaidEnemiesFolderName)
+	if not folder then return nil, nil end
+	return pickBestFromList(folder:GetDescendants(), false, false)
+end
+
+local function getNearestEnemyAny(): (Model?, BasePart?)
+	local preferred: { string } = {}
+	if Config.AutoMemeSea then table.insert(preferred, Config.MemeSeaEnemiesFolderName) end
+	if Config.AutoFarm or Config.AutoQuest or Config.AutoBoss then table.insert(preferred, Config.EnemiesFolderName) end
+	table.insert(preferred, Config.EnemiesFolderName)
+
+	for _, folderName in ipairs(preferred) do
+		local folder = workspace:FindFirstChild(folderName)
+		if folder then
+			local m, hrp = pickBestFromList(folder:GetDescendants(), false, Config.AutoBoss)
+			if m and hrp then return m, hrp end
+		end
+	end
+
+	return pickBestFromList(getCachedDescendants(), true, Config.AutoBoss)
+end
+
+local function pullSurroundingMobs(centerPos: Vector3, primaryTarget: Model?, radius: number)
+	for _, desc in ipairs(getCachedDescendants()) do
+		local m, hrp = isEnemyModel(desc, true, false)
+		if m and hrp and m ~= primaryTarget then
+			local dist = (hrp.Position - centerPos).Magnitude
+			if dist <= radius and dist > 3 then
+				hrp.CFrame = CFrame.new(centerPos + Vector3.new(0, -Config.HoverOffset.Y * 0.5, 0))
+				hrp.AssemblyLinearVelocity = Vector3.zero
+			end
+		end
+	end
+end
+
+---------------------------------------------------------------------
+-- GUI BUILDER
 ---------------------------------------------------------------------
 local function buildGui()
 	local old = playerGui:FindFirstChild("JazzHubAllInOneGui")
-	if old then
-		old:Destroy()
-	end
+	if old then old:Destroy() end
 
 	local screenGui = Instance.new("ScreenGui")
 	screenGui.Name = "JazzHubAllInOneGui"
@@ -158,14 +794,13 @@ local function buildGui()
 	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screenGui.Parent = playerGui
 
-	-- Toggle Pill
 	local pill = Instance.new("TextButton")
 	pill.Name = "TogglePill"
-	pill.Size = UDim2.fromOffset(132, 28)
+	pill.Size = UDim2.fromOffset(140, 28)
 	pill.Position = UDim2.fromOffset(14, 72)
 	pill.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
 	pill.BorderSizePixel = 0
-	pill.Text = "Jazz hub [RShift]"
+	pill.Text = "JazzHub [RShift]"
 	pill.TextColor3 = Color3.fromRGB(240, 240, 248)
 	pill.Font = Enum.Font.GothamBold
 	pill.TextSize = 12
@@ -175,11 +810,10 @@ local function buildGui()
 	pillStroke.Color = Color3.fromRGB(138, 63, 252)
 	pillStroke.Thickness = 1.2
 
-	-- Main Window
 	local main = Instance.new("Frame")
 	main.Name = "MainFrame"
-	main.Size = UDim2.fromOffset(580, 330)
-	main.Position = UDim2.new(0.5, -290, 0.5, -165)
+	main.Size = UDim2.fromOffset(620, 380)
+	main.Position = UDim2.new(0.5, -310, 0.5, -190)
 	main.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
 	main.BorderSizePixel = 0
 	main.Active = true
@@ -190,7 +824,6 @@ local function buildGui()
 	mainStroke.Color = Color3.fromRGB(52, 52, 66)
 	mainStroke.Thickness = 1
 
-	-- Header
 	local header = Instance.new("Frame")
 	header.Name = "Header"
 	header.Size = UDim2.new(1, 0, 0, 38)
@@ -207,10 +840,10 @@ local function buildGui()
 	accent.Parent = header
 
 	local title = Instance.new("TextLabel")
-	title.Size = UDim2.fromOffset(105, 38)
+	title.Size = UDim2.fromOffset(110, 38)
 	title.Position = UDim2.fromOffset(22, 0)
 	title.BackgroundTransparency = 1
-	title.Text = "JAZZ HUB"
+	title.Text = Config.HubName
 	title.TextColor3 = Color3.fromRGB(255, 255, 255)
 	title.Font = Enum.Font.GothamBlack
 	title.TextSize = 14
@@ -219,16 +852,16 @@ local function buildGui()
 
 	local status = Instance.new("TextLabel")
 	status.Name = "StatusLabel"
-	status.Size = UDim2.fromOffset(325, 24)
-	status.Position = UDim2.new(0.5, -115, 0.5, -12)
+	status.Size = UDim2.fromOffset(360, 24)
+	status.Position = UDim2.new(0.5, -110, 0.5, -12)
 	status.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
-	status.Text = "Idle | [Idle] | Hover: 6"
+	status.Text = "Idle | [Idle] | Hover: 12"
 	status.TextColor3 = Color3.fromRGB(195, 198, 214)
 	status.Font = Enum.Font.GothamMedium
 	status.TextSize = 11
 	status.Parent = header
 	Instance.new("UICorner", status).CornerRadius = UDim.new(0, 6)
-	statusLabel = status
+	State.StatusLabel = status
 
 	local minBtn = Instance.new("TextButton")
 	minBtn.Size = UDim2.fromOffset(24, 24)
@@ -252,9 +885,8 @@ local function buildGui()
 	closeBtn.Parent = header
 	Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 5)
 
-	-- Sidebar
 	local sidebar = Instance.new("Frame")
-	sidebar.Size = UDim2.fromOffset(150, 276)
+	sidebar.Size = UDim2.fromOffset(156, 326)
 	sidebar.Position = UDim2.fromOffset(10, 44)
 	sidebar.BackgroundColor3 = Color3.fromRGB(24, 24, 31)
 	sidebar.BorderSizePixel = 0
@@ -266,10 +898,9 @@ local function buildGui()
 	sidePad.PaddingLeft = UDim.new(0, 8)
 	sidePad.PaddingRight = UDim.new(0, 8)
 
-	-- Content Frame
 	local content = Instance.new("Frame")
-	content.Size = UDim2.fromOffset(402, 276)
-	content.Position = UDim2.fromOffset(168, 44)
+	content.Size = UDim2.fromOffset(436, 326)
+	content.Position = UDim2.fromOffset(174, 44)
 	content.BackgroundColor3 = Color3.fromRGB(24, 24, 31)
 	content.BorderSizePixel = 0
 	content.Parent = main
@@ -297,12 +928,15 @@ local function buildGui()
 		return sf
 	end
 
-	local mainPage = makePage("MainPage")
+	local farmPage = makePage("FarmPage")
+	local statsPage = makePage("StatsPage")
+	local playerPage = makePage("PlayerPage")
+	local visualPage = makePage("VisualPage")
 	local miscPage = makePage("MiscPage")
 	local settingsPage = makePage("SettingsPage")
-	mainPage.Visible = true
+	farmPage.Visible = true
 
-	local function createToggle(parent: Instance, labelText: string, featureKey: string, initial: boolean)
+	local function createToggle(parent: Instance, labelText: string, key: string, initial: boolean)
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, -6, 0, 38)
 		row.BackgroundColor3 = Color3.fromRGB(30, 30, 39)
@@ -310,7 +944,7 @@ local function buildGui()
 		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
 
 		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.new(0.72, -10, 1, 0)
+		lbl.Size = UDim2.new(0.74, -10, 1, 0)
 		lbl.Position = UDim2.fromOffset(10, 0)
 		lbl.BackgroundTransparency = 1
 		lbl.Text = labelText
@@ -336,13 +970,18 @@ local function buildGui()
 			btn.TextColor3 = Color3.fromRGB(255, 255, 255)
 		end
 		applyVisual(current)
-
-		toggleSyncers[featureKey] = applyVisual
+		State.ToggleSyncers[key] = applyVisual
 
 		btn.MouseButton1Click:Connect(function()
 			local nextVal = not current
 			applyVisual(nextVal)
-			;(config :: any)[featureKey] = nextVal
+			;(Config :: any)[key] = nextVal
+			if key == "AutoRaid" and not nextVal then
+				State.RaidCycleActive = false
+				State.RaidAutoKillSurrounding = false
+			elseif key == "FlyEnabled" and not nextVal then
+				clearFlyMovers()
+			end
 			updateStatus(nextVal and (labelText .. " ON") or (labelText .. " OFF"))
 		end)
 	end
@@ -355,7 +994,7 @@ local function buildGui()
 		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
 
 		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.new(0.65, -10, 1, 0)
+		lbl.Size = UDim2.new(0.66, -10, 1, 0)
 		lbl.Position = UDim2.fromOffset(10, 0)
 		lbl.BackgroundTransparency = 1
 		lbl.Text = labelText
@@ -366,8 +1005,8 @@ local function buildGui()
 		lbl.Parent = row
 
 		local btn = Instance.new("TextButton")
-		btn.Size = UDim2.fromOffset(105, 24)
-		btn.Position = UDim2.new(1, -115, 0.5, -12)
+		btn.Size = UDim2.fromOffset(108, 24)
+		btn.Position = UDim2.new(1, -118, 0.5, -12)
 		btn.BackgroundColor3 = Color3.fromRGB(138, 63, 252)
 		btn.Text = btnText
 		btn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -411,11 +1050,7 @@ local function buildGui()
 
 		box.FocusLost:Connect(function()
 			local num = tonumber(box.Text)
-			if num then
-				onChange(num)
-			else
-				box.Text = tostring(defaultVal)
-			end
+			if num then onChange(num) else box.Text = tostring(defaultVal) end
 		end)
 	end
 
@@ -427,7 +1062,7 @@ local function buildGui()
 		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
 
 		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.new(0.55, -10, 1, 0)
+		lbl.Size = UDim2.new(0.54, -10, 1, 0)
 		lbl.Position = UDim2.fromOffset(10, 0)
 		lbl.BackgroundTransparency = 1
 		lbl.Text = labelText
@@ -438,10 +1073,11 @@ local function buildGui()
 		lbl.Parent = row
 
 		local box = Instance.new("TextBox")
-		box.Size = UDim2.fromOffset(145, 24)
-		box.Position = UDim2.new(1, -155, 0.5, -12)
+		box.Size = UDim2.fromOffset(156, 24)
+		box.Position = UDim2.new(1, -166, 0.5, -12)
 		box.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
 		box.Text = defaultVal
+		box.PlaceholderText = "(Auto / Any)"
 		box.TextColor3 = Color3.fromRGB(255, 255, 255)
 		box.Font = Enum.Font.GothamBold
 		box.TextSize = 11
@@ -450,26 +1086,64 @@ local function buildGui()
 		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
 
 		box.FocusLost:Connect(function()
-			if box.Text ~= "" then
-				onChange(box.Text)
-			else
-				box.Text = defaultVal
-			end
+			onChange(box.Text)
 		end)
 	end
 
-	-- Main Page: Auto Farm, Auto Raid, Auto Meme Sea
-	createToggle(mainPage, "Auto Farm", "AutoFarm", config.AutoFarm)
-	createToggle(mainPage, "Auto Raid", "AutoRaid", config.AutoRaid)
-	createToggle(mainPage, "Auto Meme Sea", "AutoMemeSea", config.AutoMemeSea)
+	-- Farm Tab
+	createToggle(farmPage, "Auto Farm (Nearest / Boss)", "AutoFarm", Config.AutoFarm)
+	createToggle(farmPage, "Auto Check Level -> Next Island/NPC", "AutoLevelProgression", Config.AutoLevelProgression)
+	createToggle(farmPage, "Auto Quest + Farm", "AutoQuest", Config.AutoQuest)
+	createToggle(farmPage, "Auto Boss Farm", "AutoBoss", Config.AutoBoss)
+	createToggle(farmPage, "Auto Raid (10s Wait + Auto Kill Surround)", "AutoRaid", Config.AutoRaid)
+	createToggle(farmPage, "Auto Meme Sea", "AutoMemeSea", Config.AutoMemeSea)
+	createToggle(farmPage, "Boss Priority", "BossPriority", Config.BossPriority)
+	createToggle(farmPage, "Bring Nearby Mobs", "BringMobs", Config.BringMobs)
+	createToggle(farmPage, "Auto Equip Weapon", "AutoEquip", Config.AutoEquip)
+	createToggle(farmPage, "Auto Attack (Tool + Click)", "AutoAttack", Config.AutoAttack)
+	createToggle(farmPage, "Auto Skills (Z/X/C/V)", "AutoSkills", Config.AutoSkills)
 
-	-- Store & Codes Page
-	createToggle(miscPage, "Auto Store Items", "AutoStore", config.AutoStore)
+	-- Stats Tab
+	createToggle(statsPage, "Auto Put Stats", "AutoStats", Config.AutoStats)
+	createToggle(statsPage, "Melee", "StatMelee", Config.StatMelee)
+	createToggle(statsPage, "Defense", "StatDefense", Config.StatDefense)
+	createToggle(statsPage, "Sword", "StatSword", Config.StatSword)
+	createToggle(statsPage, "Power / Fruit", "StatPower", Config.StatPower)
+	createNumberInput(statsPage, "Points Per Cycle", Config.StatAmount, function(v) Config.StatAmount = math.max(1, math.floor(v)) end)
+	createNumberInput(statsPage, "Stat Delay (Sec)", Config.StatDelay, function(v) Config.StatDelay = math.clamp(v, 0.1, 10) end)
+	createButton(statsPage, "Put Stats Once Now", "Add Stats", function()
+		local _, msg = runAutoStatsOnce()
+		updateStatus(msg)
+	end)
+
+	-- Player & Teleports Tab
+	createToggle(playerPage, "Fly Mode (Space / LCtrl)", "FlyEnabled", Config.FlyEnabled)
+	createNumberInput(playerPage, "Fly Speed", Config.FlySpeed, function(v) Config.FlySpeed = math.clamp(v, 15, 250) end)
+	createToggle(playerPage, "NoClip", "NoClipEnabled", Config.NoClipEnabled)
+	createToggle(playerPage, "Infinite Jump", "InfiniteJump", Config.InfiniteJump)
+	createToggle(playerPage, "Custom WalkSpeed", "CustomWalkSpeedEnabled", Config.CustomWalkSpeedEnabled)
+	createNumberInput(playerPage, "WalkSpeed Value", Config.WalkSpeedValue, function(v) Config.WalkSpeedValue = math.clamp(v, 16, 200) end)
+	createToggle(playerPage, "Custom JumpPower", "CustomJumpPowerEnabled", Config.CustomJumpPowerEnabled)
+	createNumberInput(playerPage, "JumpPower Value", Config.JumpPowerValue, function(v) Config.JumpPowerValue = math.clamp(v, 20, 250) end)
+	for _, tp in ipairs(Config.Teleports) do
+		createButton(playerPage, "TP: " .. tp.Name, "Teleport", function()
+			teleportRootTo(tp.Pos, nil)
+			updateStatus("TP -> " .. tp.Name)
+		end)
+	end
+
+	-- Visuals / ESP Tab
+	createToggle(visualPage, "Mob / Boss ESP", "MobESPEnabled", Config.MobESPEnabled)
+	createToggle(visualPage, "Player ESP", "PlayerESPEnabled", Config.PlayerESPEnabled)
+
+	-- Store, Codes & Server Tab
+	createToggle(miscPage, "Auto Store Items", "AutoStore", Config.AutoStore)
+	createToggle(miscPage, "Anti-AFK", "AntiAFK", Config.AntiAFK)
 
 	local logBox = Instance.new("TextLabel")
-	logBox.Size = UDim2.new(1, -6, 0, 74)
+	logBox.Size = UDim2.new(1, -6, 0, 86)
 	logBox.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
-	logBox.Text = "Code & Store Log: Ready"
+	logBox.Text = "JazzHub Log: Ready"
 	logBox.TextColor3 = Color3.fromRGB(185, 190, 210)
 	logBox.Font = Enum.Font.Code
 	logBox.TextSize = 11
@@ -489,40 +1163,42 @@ local function buildGui()
 	end
 
 	createButton(miscPage, "Redeem All Configured Codes", "Redeem Codes", function()
-		task.spawn(function()
-			redeemAllCodes(appendLog)
-		end)
+		task.spawn(function() redeemAllCodes(appendLog) end)
 	end)
-
 	createButton(miscPage, "Store Backpack Tools Now", "Store Now", function()
-		local count = runAutoStoreOnce()
-		appendLog("Stored " .. tostring(count) .. " item(s).")
+		appendLog("Stored " .. tostring(runAutoStoreOnce()) .. " item(s).")
+	end)
+	createButton(miscPage, "Scan ReplicatedStorage Remotes", "Scan Remotes", function()
+		appendLog(scanRemotesSummary())
+	end)
+	createButton(miscPage, "Rejoin Current Server", "Rejoin", function()
+		appendLog("Rejoining server...")
+		rejoinCurrentServer()
 	end)
 
-	-- Settings Page
-	createNumberInput(settingsPage, "Hover Height (Studs)", config.HoverOffset.Y, function(val)
-		config.HoverOffset = Vector3.new(0, math.clamp(val, 1, 35), 0)
-	end)
-
-	createNumberInput(settingsPage, "Tween Speed (Studs/s)", config.MoveSpeed, function(val)
-		config.MoveSpeed = math.clamp(val, 10, 300)
-	end)
-
-	createNumberInput(settingsPage, "Attack Delay (Sec)", config.AttackDelay, function(val)
-		config.AttackDelay = math.clamp(val, 0.05, 5)
-	end)
-
-	createTextInput(settingsPage, "Store Remote Name", config.StoreRemoteName, function(val)
-		config.StoreRemoteName = val
-	end)
-
-	createTextInput(settingsPage, "Code Remote Name", config.CodeRemoteName, function(val)
-		config.CodeRemoteName = val
-	end)
+	-- Settings Tab
+	createToggle(settingsPage, "Keep Active on Respawn", "KeepActiveOnRespawn", Config.KeepActiveOnRespawn)
+	createToggle(settingsPage, "Attack Click Fallback", "AutoAttackClickFallback", Config.AutoAttackClickFallback)
+	createNumberInput(settingsPage, "Raid Wait (Sec)", Config.RaidWaitSeconds, function(v) Config.RaidWaitSeconds = math.clamp(v, 1, 60) end)
+	createNumberInput(settingsPage, "Raid Kill Radius", Config.RaidKillRadius, function(v) Config.RaidKillRadius = math.clamp(v, 10, 150) end)
+	createTextInput(settingsPage, "Target Name Filter", Config.TargetFilter, function(v) Config.TargetFilter = v end)
+	createTextInput(settingsPage, "Boss Name Filter", Config.BossFilter, function(v) Config.BossFilter = v end)
+	createNumberInput(settingsPage, "Hover Height (Studs)", Config.HoverOffset.Y, function(v) Config.HoverOffset = Vector3.new(0, math.clamp(v, 1, 40), 0) end)
+	createNumberInput(settingsPage, "Bring Mob Radius", Config.BringDistance, function(v) Config.BringDistance = math.clamp(v, 10, 120) end)
+	createNumberInput(settingsPage, "Tween Speed (Studs/s)", Config.MoveSpeed, function(v) Config.MoveSpeed = math.clamp(v, 15, 350) end)
+	createNumberInput(settingsPage, "Attack Delay (Sec)", Config.AttackDelay, function(v) Config.AttackDelay = math.clamp(v, 0.05, 2) end)
+	createNumberInput(settingsPage, "Skill Cooldown (Sec)", Config.SkillCooldown, function(v) Config.SkillCooldown = math.clamp(v, 0.25, 10) end)
+	createTextInput(settingsPage, "Weapon Name Filter", Config.WeaponName, function(v) Config.WeaponName = v end)
+	createTextInput(settingsPage, "Raid Entrance Name", Config.RaidEntranceName, function(v) if v ~= "" then Config.RaidEntranceName = v end end)
+	createTextInput(settingsPage, "Raid Remote Name", Config.RaidRemoteName, function(v) if v ~= "" then Config.RaidRemoteName = v end end)
+	createTextInput(settingsPage, "Quest Remote Name", Config.QuestRemoteName, function(v) if v ~= "" then Config.QuestRemoteName = v end end)
+	createTextInput(settingsPage, "Stats Remote Name", Config.StatsRemoteName, function(v) if v ~= "" then Config.StatsRemoteName = v end end)
+	createTextInput(settingsPage, "Store Remote Name", Config.StoreRemoteName, function(v) if v ~= "" then Config.StoreRemoteName = v end end)
+	createTextInput(settingsPage, "Code Remote Name", Config.CodeRemoteName, function(v) if v ~= "" then Config.CodeRemoteName = v end end)
 
 	-- Sidebar Tabs
 	local tabButtons: { [string]: TextButton } = {}
-	local function makeTab(label: string, targetPageName: string, order: number)
+	local function makeTab(label: string, pageName: string, order: number)
 		local btn = Instance.new("TextButton")
 		btn.LayoutOrder = order
 		btn.Size = UDim2.new(1, 0, 0, 32)
@@ -535,47 +1211,39 @@ local function buildGui()
 		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
 
 		btn.MouseButton1Click:Connect(function()
-			for pageName, pageFrame in pairs(pages) do
-				pageFrame.Visible = (pageName == targetPageName)
-			end
-			for tabKey, tabBtn in pairs(tabButtons) do
-				local active = (tabKey == label)
-				tabBtn.BackgroundColor3 = active and Color3.fromRGB(138, 63, 252) or Color3.fromRGB(32, 32, 42)
-				tabBtn.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(220, 222, 235)
+			for k, p in pairs(pages) do p.Visible = (k == pageName) end
+			for k, b in pairs(tabButtons) do
+				local active = (k == label)
+				b.BackgroundColor3 = active and Color3.fromRGB(138, 63, 252) or Color3.fromRGB(32, 32, 42)
+				b.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(220, 222, 235)
 			end
 		end)
-
 		tabButtons[label] = btn
-		return btn
 	end
 
-	local autoTab = makeTab("Auto Farm", "MainPage", 1)
-	makeTab("Store & Codes", "MiscPage", 2)
-	makeTab("Settings", "SettingsPage", 3)
+	makeTab("Auto Farm", "FarmPage", 1)
+	makeTab("Auto Stats", "StatsPage", 2)
+	makeTab("Player & TP", "PlayerPage", 3)
+	makeTab("Visuals / ESP", "VisualPage", 4)
+	makeTab("Store & Codes", "MiscPage", 5)
+	makeTab("Settings", "SettingsPage", 6)
 
-	autoTab.BackgroundColor3 = Color3.fromRGB(138, 63, 252)
-	autoTab.TextColor3 = Color3.fromRGB(255, 255, 255)
+	if tabButtons["Auto Farm"] then
+		tabButtons["Auto Farm"].BackgroundColor3 = Color3.fromRGB(138, 63, 252)
+		tabButtons["Auto Farm"].TextColor3 = Color3.fromRGB(255, 255, 255)
+	end
 
-	local isMinimized = false
+	local minimized = false
 	minBtn.MouseButton1Click:Connect(function()
-		isMinimized = not isMinimized
-		sidebar.Visible = not isMinimized
-		content.Visible = not isMinimized
-		main.Size = isMinimized and UDim2.fromOffset(580, 38) or UDim2.fromOffset(580, 330)
+		minimized = not minimized
+		sidebar.Visible = not minimized
+		content.Visible = not minimized
+		main.Size = minimized and UDim2.fromOffset(620, 38) or UDim2.fromOffset(620, 380)
 	end)
-
-	closeBtn.MouseButton1Click:Connect(function()
-		main.Visible = false
-	end)
-
-	pill.MouseButton1Click:Connect(function()
-		main.Visible = not main.Visible
-	end)
-
-	UserInputService.InputBegan:Connect(function(input, gameProcessed)
-		if gameProcessed then
-			return
-		end
+	closeBtn.MouseButton1Click:Connect(function() main.Visible = false end)
+	pill.MouseButton1Click:Connect(function() main.Visible = not main.Visible end)
+	UserInputService.InputBegan:Connect(function(input, gp)
+		if gp then return end
 		if input.KeyCode == Enum.KeyCode.RightShift then
 			main.Visible = not main.Visible
 		end
@@ -585,206 +1253,258 @@ end
 buildGui()
 
 ---------------------------------------------------------------------
--- MOVEMENT & COMBAT LOOP
+-- BACKGROUND LOOPS (MOVEMENT, ESP, STATS, STORE, ANTI-AFK, COMBAT)
 ---------------------------------------------------------------------
-local function getRootPart(): BasePart?
-	local char = player.Character
-	if not char then
-		return nil
-	end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not hum or hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead or not root then
-		return nil
-	end
-	return root
-end
-
-local function isEnemyModel(obj: Instance): (Model?, BasePart?)
-	local char = player.Character
-	if not obj:IsA("Model") or obj == char then
-		return nil, nil
-	end
-	local hum = obj:FindFirstChildOfClass("Humanoid")
-	local hrp = obj:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if hum and hrp and hum.Health > 0 and hum:GetState() ~= Enum.HumanoidStateType.Dead and hrp.Parent then
-		return obj, hrp
-	end
-	return nil, nil
-end
-
-local function getNearestEnemyAny(): (Model?, BasePart?)
-	local root = getRootPart()
-	if not root then
-		return nil, nil
-	end
-
-	-- Prefer known folders first if they have valid mobs
-	local preferredNames = {}
-	if config.AutoRaid then
-		table.insert(preferredNames, config.RaidEnemiesFolderName)
-	end
-	if config.AutoMemeSea then
-		table.insert(preferredNames, config.MemeSeaEnemiesFolderName)
-	end
-	if config.AutoFarm then
-		table.insert(preferredNames, config.EnemiesFolderName)
-	end
-	table.insert(preferredNames, config.EnemiesFolderName)
-
-	local bestModel: Model? = nil
-	local bestRoot: BasePart? = nil
-	local bestDist = math.huge
-
-	for _, folderName in ipairs(preferredNames) do
-		local folder = workspace:FindFirstChild(folderName)
-		if folder then
-			for _, desc in ipairs(folder:GetDescendants()) do
-				local m, hrp = isEnemyModel(desc)
-				if m and hrp then
-					local d = (hrp.Position - root.Position).Magnitude
-					if d < bestDist then
-						bestDist = d
-						bestModel = m
-						bestRoot = hrp
-					end
-				end
-			end
+UserInputService.JumpRequest:Connect(function()
+	if Config.InfiniteJump then
+		local _, hum = getCharacterParts()
+		if hum then
+			hum:ChangeState(Enum.HumanoidStateType.Jumping)
 		end
 	end
+end)
 
-	-- Fallback: scan workspace if custom folder names are used
-	if not bestModel then
-		for _, desc in ipairs(workspace:GetDescendants()) do
-			local m, hrp = isEnemyModel(desc)
-			if m and hrp then
-				local d = (hrp.Position - root.Position).Magnitude
-				if d < bestDist then
-					bestDist = d
-					bestModel = m
-					bestRoot = hrp
-				end
-			end
-		end
-	end
-
-	return bestModel, bestRoot
-end
-
-local function anyCombatActive(): boolean
-	return config.AutoFarm or config.AutoRaid or config.AutoMemeSea
-end
-
-local function cancelActiveTween()
-	if activeTween then
-		activeTween:Cancel()
-		activeTween = nil
-	end
-end
-
-local function setHoverPhysics(root: BasePart, hovering: boolean)
-	root.AssemblyLinearVelocity = Vector3.zero
-	root.AssemblyAngularVelocity = Vector3.zero
-	local hum = root.Parent and root.Parent:FindFirstChildOfClass("Humanoid")
-	if hum then
-		hum.PlatformStand = hovering
-	end
-end
-
-local function moveToTarget(targetPos: Vector3, lookAtPos: Vector3)
-	local root = getRootPart()
-	if not root then
-		cancelActiveTween()
+RunService.Stepped:Connect(function()
+	local char, hum, root = getCharacterParts()
+	if not char or not hum or not root then
+		clearFlyMovers()
 		return
 	end
 
-	local distance = (targetPos - root.Position).Magnitude
-	if distance < 0.5 then
-		root.CFrame = CFrame.lookAt(targetPos, lookAtPos)
-		root.AssemblyLinearVelocity = Vector3.zero
-		return
+	if Config.CustomWalkSpeedEnabled then hum.WalkSpeed = Config.WalkSpeedValue end
+	if Config.CustomJumpPowerEnabled then hum.UseJumpPower = true; hum.JumpPower = Config.JumpPowerValue end
+
+	if Config.NoClipEnabled then
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then part.CanCollide = false end
+		end
 	end
 
-	local duration = math.clamp(distance / math.max(config.MoveSpeed, 1), 0.05, config.MaxTweenTime)
-	local goalCFrame = CFrame.lookAt(targetPos, lookAtPos)
-
-	cancelActiveTween()
-	local tween = TweenService:Create(
-		root,
-		TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-		{ CFrame = goalCFrame }
-	)
-	activeTween = tween
-
-	local completed = false
-	local conn: RBXScriptConnection?
-	conn = tween.Completed:Connect(function()
-		completed = true
-		if activeTween == tween then
-			activeTween = nil
+	if Config.FlyEnabled then
+		if not State.FlyBV then
+			local bv = Instance.new("BodyVelocity")
+			bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+			bv.Velocity = Vector3.zero
+			bv.Parent = root
+			State.FlyBV = bv
 		end
-		if conn then
-			conn:Disconnect()
+		if not State.FlyBG then
+			local bg = Instance.new("BodyGyro")
+			bg.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+			bg.P = 1e4
+			bg.Parent = root
+			State.FlyBG = bg
 		end
-	end)
-
-	tween:Play()
-
-	while not completed do
-		if not anyCombatActive() or not getRootPart() then
-			cancelActiveTween()
-			break
-		end
-		RunService.Heartbeat:Wait()
+		local cam = workspace.CurrentCamera
+		local upDown = 0
+		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then upDown += 1 end
+		if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then upDown -= 1 end
+		State.FlyBV.Velocity = hum.MoveDirection * Config.FlySpeed + Vector3.new(0, upDown * Config.FlySpeed, 0)
+		if cam then State.FlyBG.CFrame = cam.CFrame end
+	else
+		clearFlyMovers()
 	end
+end)
 
-	if conn and conn.Connected then
-		conn:Disconnect()
+task.spawn(function()
+	while true do
+		for _, desc in ipairs(getCachedDescendants()) do
+			local m, _, hum = isEnemyModel(desc, false, false)
+			if m and hum then
+				updateESP(m, Config.MobESPEnabled, string.format("%s [%d]", m.Name, math.floor(hum.Health)), Color3.fromRGB(255, 95, 125))
+			elseif desc:IsA("Model") and desc:FindFirstChild("JazzHubESP") then
+				updateESP(desc, false, "", Color3.new())
+			end
+		end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= player and plr.Character then
+				local pHum = plr.Character:FindFirstChildOfClass("Humanoid")
+				updateESP(plr.Character, Config.PlayerESPEnabled, string.format("%s [%d]", plr.Name, pHum and math.floor(pHum.Health) or 0), Color3.fromRGB(120, 210, 255))
+			end
+		end
+		task.wait(0.6)
 	end
-end
+end)
+
+player.Idled:Connect(function()
+	if Config.AntiAFK and VirtualInputManager then
+		VirtualInputManager:SendMouseButtonEvent(500, 500, 0, true, game, 1)
+		task.wait(0.05)
+		VirtualInputManager:SendMouseButtonEvent(500, 500, 0, false, game, 1)
+	end
+end)
 
 player.CharacterAdded:Connect(function(char)
 	cancelActiveTween()
-	setFeature("AutoFarm", false)
-	setFeature("AutoRaid", false)
-	setFeature("AutoMemeSea", false)
+	clearFlyMovers()
+	State.RaidCycleActive = false
+	State.RaidAutoKillSurrounding = false
+	if not Config.KeepActiveOnRespawn then
+		setFeature("AutoFarm", false)
+		setFeature("AutoQuest", false)
+		setFeature("AutoBoss", false)
+		setFeature("AutoRaid", false)
+		setFeature("AutoMemeSea", false)
+	end
 	local hum = char:WaitForChild("Humanoid", 5) :: Humanoid?
 	if hum then
 		hum.Died:Connect(function()
 			cancelActiveTween()
+			clearFlyMovers()
+			State.RaidCycleActive = false
+			State.RaidAutoKillSurrounding = false
 		end)
 	end
 end)
 
--- Auto Store background loop
 task.spawn(function()
 	while true do
-		if config.AutoStore then
-			runAutoStoreOnce()
-		end
+		if Config.AutoStats then runAutoStatsOnce() end
+		task.wait(Config.StatDelay)
+	end
+end)
+
+task.spawn(function()
+	while true do
+		if Config.AutoStore then runAutoStoreOnce() end
 		task.wait(2)
 	end
 end)
 
--- Main Farm / Raid / Meme Sea loop
 task.spawn(function()
 	while true do
+		if not Config.AutoRaid then
+			State.RaidCycleActive = false
+			State.RaidAutoKillSurrounding = false
+		end
+
+		State.CurrentLevel = getPlayerLevel()
+
 		local root = getRootPart()
 		if anyCombatActive() and root then
-			local target, targetHRP = getNearestEnemyAny()
+			-- Auto-check level and advance to next Island / NPC / Quest stage when reached
+			if Config.AutoLevelProgression and not Config.AutoRaid then
+				local stageIdx, stage = getStageForLevel(State.CurrentLevel)
+				if stage and stageIdx ~= State.CurrentStageIndex then
+					State.CurrentStageIndex = stageIdx
+					updateStatus(string.format("Lv.%d -> %s (%s)", State.CurrentLevel, stage.Island, stage.NPC))
+					if stage.IslandPos and stage.IslandPos ~= Vector3.zero then
+						setHoverPhysics(root, true)
+						moveToTarget(stage.IslandPos + Vector3.new(0, 6, 0), stage.IslandPos)
+					end
+					if stage.QuestId and stage.QuestId ~= "" then
+						local qRemote = findRemote(Config.QuestRemoteName)
+						if qRemote then
+							invokeRemote(qRemote, stage.QuestId)
+						end
+					end
+				end
+			end
 
+			if Config.AutoQuest and (os.clock() - State.LastQuestTime >= 5) then
+				State.LastQuestTime = os.clock()
+				local qRemote = findRemote(Config.QuestRemoteName)
+				local _, stage = getStageForLevel(State.CurrentLevel)
+				local questId = (Config.AutoLevelProgression and stage and stage.QuestId) or (Config.Quests[1] and Config.Quests[1].QuestId)
+				if qRemote and questId and questId ~= "" then
+					invokeRemote(qRemote, questId)
+				end
+			end
+
+			if Config.AutoRaid then
+				if State.RaidAutoKillSurrounding and hasRaidWinOrLossNotification() then
+					State.RaidAutoKillSurrounding = false
+					State.RaidCycleActive = false
+					State.RaidEndedCooldownUntil = os.clock() + 2
+					cancelActiveTween()
+					setHoverPhysics(root, false)
+					updateStatus("Raid Ended -> Auto Kill OFF")
+					task.wait(2)
+					continue
+				end
+
+				if not State.RaidCycleActive then
+					if os.clock() < State.RaidEndedCooldownUntil then
+						updateStatus("Raid Cooldown...")
+						task.wait(0.25)
+						continue
+					end
+
+					State.RaidAutoKillSurrounding = false
+					local raidPos = getRaidEntrancePosition()
+					if raidPos then
+						updateStatus("Going to Raid Circle...")
+						setHoverPhysics(root, true)
+						moveToTarget(raidPos + Vector3.new(0, 6, 0), raidPos)
+						local raidRemote = findRemote(Config.RaidRemoteName)
+						if raidRemote then invokeRemote(raidRemote) end
+					else
+						updateStatus("Raid Circle Not Found")
+					end
+
+					local waitTotal = Config.RaidWaitSeconds
+					local elapsed = 0
+					while Config.AutoRaid and elapsed < waitTotal do
+						local curRoot = getRootPart()
+						if curRoot and raidPos then
+							updateStatus(string.format("At Raid Circle: Waiting %ds...", math.ceil(waitTotal - elapsed)))
+							setHoverPhysics(curRoot, true)
+							curRoot.CFrame = CFrame.lookAt(raidPos + Vector3.new(0, 6, 0), raidPos)
+							curRoot.AssemblyLinearVelocity = Vector3.zero
+						end
+						if isCurrentlyInRaid() then break end
+						task.wait(0.25)
+						elapsed += 0.25
+					end
+
+					if not Config.AutoRaid then continue end
+
+					State.RaidCycleActive = true
+					State.RaidAutoKillSurrounding = true
+					updateStatus("Raid Started -> Auto Kill ON")
+				end
+
+				local target, targetHRP = getNearestRaidEnemy()
+				if not target then target, targetHRP = getNearestEnemyAny() end
+
+				if target and targetHRP then
+					updateStatus("Raid Target: " .. target.Name)
+					setHoverPhysics(root, true)
+					moveToTarget(targetHRP.Position + Config.HoverOffset, targetHRP.Position)
+					local valid, curHRP = isEnemyModel(target, false, false)
+					local curRoot = getRootPart()
+					if valid and curHRP and curRoot and Config.AutoRaid then
+						curRoot.CFrame = CFrame.lookAt(curHRP.Position + Config.HoverOffset, curHRP.Position)
+						curRoot.AssemblyLinearVelocity = Vector3.zero
+						if State.RaidAutoKillSurrounding then
+							pullSurroundingMobs(curHRP.Position, target, Config.RaidKillRadius)
+						end
+						triggerCombatActions()
+					end
+				else
+					updateStatus("Raid: Waiting for Enemies")
+					setHoverPhysics(root, false)
+					cancelActiveTween()
+				end
+
+				task.wait(Config.AttackDelay)
+				continue
+			end
+
+			local target, targetHRP = getNearestEnemyAny()
 			if target and targetHRP then
 				updateStatus("Target: " .. target.Name)
 				setHoverPhysics(root, true)
-				local desiredPos = targetHRP.Position + config.HoverOffset
-				moveToTarget(desiredPos, targetHRP.Position)
-
-				local stillValid, currentHRP = isEnemyModel(target)
-				local currentRoot = getRootPart()
-				if stillValid and currentHRP and currentRoot and anyCombatActive() then
-					currentRoot.CFrame = CFrame.lookAt(currentHRP.Position + config.HoverOffset, currentHRP.Position)
-					currentRoot.AssemblyLinearVelocity = Vector3.zero
-					-- Trigger your legitimate weapon/skill action here
+				moveToTarget(targetHRP.Position + Config.HoverOffset, targetHRP.Position)
+				local valid, curHRP = isEnemyModel(target, false, Config.AutoBoss)
+				local curRoot = getRootPart()
+				if valid and curHRP and curRoot and anyCombatActive() then
+					curRoot.CFrame = CFrame.lookAt(curHRP.Position + Config.HoverOffset, curHRP.Position)
+					curRoot.AssemblyLinearVelocity = Vector3.zero
+					if Config.BringMobs then
+						pullSurroundingMobs(curHRP.Position, target, Config.BringDistance)
+					end
+					triggerCombatActions()
 				end
 			else
 				updateStatus("No Target")
@@ -794,11 +1514,9 @@ task.spawn(function()
 		else
 			updateStatus("Idle")
 			cancelActiveTween()
-			if root then
-				setHoverPhysics(root, false)
-			end
+			if root then setHoverPhysics(root, false) end
 		end
 
-		task.wait(config.AttackDelay)
+		task.wait(Config.AttackDelay)
 	end
 end)
